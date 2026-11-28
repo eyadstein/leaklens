@@ -138,6 +138,240 @@ def single_feature_leaks(df, target, threshold=0.95, max_rows=20000, seed=0):
     return out
 
 
+def id_like_finding(column, ratio, numeric: bool, threshold_ratio: float = 0.98):
+    """The one id_like finding, shared by the in-memory and scale engines."""
+    evidence = (
+        "identifier-like name and one value per row" if numeric else "one value per row"
+    )
+    return Finding(
+        "medium",
+        "id_like",
+        column,
+        f"{ratio:.1%} unique values; {evidence}",
+        evidence=(
+            Evidence(
+                source="data",
+                kind="statistic",
+                description=(
+                    "a column has a distinct value for nearly every "
+                    "row and an identifier-like role"
+                ),
+                location=column,
+                observed=f"{ratio:.1%} unique values",
+                expected=(f"below {threshold_ratio:.0%} unique values for a feature"),
+            ),
+        ),
+    )
+
+
+def categorical_target_finding(column, gain, n_unique, rows):
+    """The one categorical_target_leakage finding, shared by both engines."""
+    return Finding(
+        "high" if gain >= 0.9 else "medium",
+        "categorical_target_leakage",
+        column,
+        f"category almost determines target (entropy reduction={gain:.2f}, "
+        f"{n_unique} categories in {rows} rows); the column likely encodes the target",
+        evidence=(
+            Evidence(
+                source="data",
+                kind="statistic",
+                description="a categorical column almost determines the target",
+                location=column,
+                observed=(
+                    f"entropy reduction {gain:.2f} across {n_unique} "
+                    f"categories in {rows} rows"
+                ),
+                expected="entropy reduction below 0.80 for a feature",
+            ),
+        ),
+    )
+
+
+def split_overlap_finding(shared, test_rows):
+    return Finding(
+        "high",
+        "split_overlap",
+        "*",
+        f"{shared} test rows ({shared / test_rows:.1%}) also appear in train",
+        evidence=(
+            Evidence(
+                source="split",
+                kind="overlap",
+                description="test rows are exact duplicates of train rows",
+                observed=f"{shared} of {test_rows} test rows shared",
+                expected="0 shared rows",
+            ),
+        ),
+    )
+
+
+def temporal_overlap_finding(time_col, train_max, test_min):
+    return Finding(
+        "high",
+        "temporal_leakage",
+        time_col,
+        f"train extends to {train_max} but test starts {test_min}",
+        evidence=(
+            Evidence(
+                source="split",
+                kind="ordering",
+                description=("the training window ends after the test window starts"),
+                location=time_col,
+                observed="max(train time) > min(test time)",
+                expected="max(train time) <= min(test time)",
+            ),
+        ),
+    )
+
+
+def group_risk_finding(group_col, share):
+    return Finding(
+        "medium",
+        "group_leakage_risk",
+        group_col,
+        f"{share:.0%} of rows share a {group_col} with other rows; a random split leaks entities, split by group",
+        evidence=(
+            Evidence(
+                source="data",
+                kind="statistic",
+                description=(
+                    "most rows share a group identifier with other rows, so a "
+                    "random split can place one entity on both sides"
+                ),
+                location=group_col,
+                observed=f"{share:.0%} of rows share a {group_col} with other rows",
+                expected="below 50% of rows sharing a group",
+            ),
+        ),
+    )
+
+
+def group_overlap_finding(group_col, shared_groups, affected, test_rows):
+    return Finding(
+        "high",
+        "group_overlap",
+        group_col,
+        f"{shared_groups} {group_col} values in both splits ({affected / test_rows:.1%} of test rows)",
+        evidence=(
+            Evidence(
+                source="split",
+                kind="overlap",
+                description=(
+                    "group identifiers occur in both splits, so a model can "
+                    "memorise the same entity"
+                ),
+                location=group_col,
+                observed=f"{shared_groups} shared groups; {affected} affected test rows",
+                expected="0 shared groups",
+            ),
+        ),
+    )
+
+
+def feature_overlap_finding(
+    *, shared, examined, total_test, total_train, sampled, conflicts
+):
+    """The feature_overlap finding for both the sampled and exact paths."""
+    rows = "row" if shared == 1 else "rows"
+    if conflicts:
+        cro = "row" if conflicts == 1 else "rows"
+        lead = (
+            f"{conflicts} test {cro} in a {examined}-row sample of {total_test} rows"
+            if sampled
+            else f"{conflicts} test {cro}"
+        )
+        return Finding(
+            "high",
+            "feature_overlap",
+            "*",
+            f"{lead} share a feature vector with train rows but "
+            f"carry a different label; duplicate samples with conflicting labels "
+            f"leak across the split",
+            evidence=(
+                Evidence(
+                    source="split",
+                    kind="overlap",
+                    description=(
+                        "test rows share a feature vector with train rows but "
+                        "carry a different label"
+                    ),
+                    observed=lead,
+                    expected="no shared feature vectors across the split",
+                ),
+            ),
+        )
+    if sampled:
+        detail = (
+            f"{shared} of the {examined} test rows examined share an identical "
+            f"feature vector with train rows (a deterministic sample of "
+            f"{total_test} test and {total_train} train rows; the label column is "
+            f"ignored); deduplicate before splitting"
+        )
+    else:
+        detail = (
+            f"{shared} test {rows} ({shared / examined:.1%}) share an identical "
+            f"feature vector with train rows (the label column is ignored); "
+            f"deduplicate before splitting"
+        )
+    return Finding(
+        "medium",
+        "feature_overlap",
+        "*",
+        detail,
+        evidence=(
+            Evidence(
+                source="split",
+                kind="overlap",
+                description=(
+                    "test rows share an identical feature vector with train rows"
+                ),
+                observed=(
+                    f"{shared} of {examined} examined test rows"
+                    + (" (deterministic sample)" if sampled else "")
+                ),
+                expected="no identical feature vectors across the split",
+            ),
+        ),
+    )
+
+
+def near_duplicate_finding(*, matches, examined, total_test, total_train, sampled):
+    if sampled:
+        detail = (
+            f"{matches} of the {examined} test rows examined match a train row after "
+            f"case/whitespace normalisation and rounding numbers to 4 decimals (a "
+            f"deterministic sample of {total_test} test and {total_train} train "
+            f"rows); check for near-duplicate samples before splitting"
+        )
+        observed = f"{matches} of {examined} examined test rows matched ({total_test} declared)"
+    else:
+        detail = (
+            f"{matches} test rows ({matches / examined:.1%}) match a train row after "
+            f"case/whitespace normalisation and rounding numbers to 4 decimals; "
+            f"check for near-duplicate samples before splitting"
+        )
+        observed = f"{matches} of {examined} test rows matched"
+    return Finding(
+        "medium",
+        "near_duplicate_overlap",
+        "*",
+        detail,
+        evidence=(
+            Evidence(
+                source="split",
+                kind="duplicate",
+                description=(
+                    "test rows match train rows after case/whitespace and "
+                    "numeric normalisation"
+                ),
+                observed=observed,
+                expected="0 matches after normalisation",
+            ),
+        ),
+    )
+
+
 def id_like(df, target, ratio=0.98):
     """Near-unique columns that behave like a per-row identifier.
 
@@ -163,32 +397,7 @@ def id_like(df, target, ratio=0.98):
             continue
         r = df[c].nunique(dropna=True) / len(df)
         if r >= ratio:
-            evidence = (
-                "identifier-like name and one value per row"
-                if numeric
-                else "one value per row"
-            )
-            out.append(
-                Finding(
-                    "medium",
-                    "id_like",
-                    c,
-                    f"{r:.1%} unique values; {evidence}",
-                    evidence=(
-                        Evidence(
-                            source="data",
-                            kind="statistic",
-                            description=(
-                                "a column has a distinct value for nearly every "
-                                "row and an identifier-like role"
-                            ),
-                            location=c,
-                            observed=f"{r:.1%} unique values",
-                            expected=f"below {ratio:.0%} unique values for a feature",
-                        ),
-                    ),
-                )
-            )
+            out.append(id_like_finding(c, r, numeric, ratio))
     return out
 
 
@@ -198,23 +407,7 @@ def split_overlap(train, test):
     n = int(pd.util.hash_pandas_object(test[cols], index=False).isin(a).sum())
     if n == 0:
         return []
-    return [
-        Finding(
-            "high",
-            "split_overlap",
-            "*",
-            f"{n} test rows ({n / len(test):.1%}) also appear in train",
-            evidence=(
-                Evidence(
-                    source="split",
-                    kind="overlap",
-                    description="test rows are exact duplicates of train rows",
-                    observed=f"{n} of {len(test)} test rows shared",
-                    expected="0 shared rows",
-                ),
-            ),
-        )
-    ]
+    return [split_overlap_finding(n, len(test))]
 
 
 def _renders_naive(series):
@@ -255,26 +448,7 @@ def temporal_extents(train, test, time_col):
 def temporal_overlap(train, test, time_col):
     a, b, _ = temporal_extents(train, test, time_col)
     if a is not None and b is not None and a > b:
-        return [
-            Finding(
-                "high",
-                "temporal_leakage",
-                time_col,
-                f"train extends to {a} but test starts {b}",
-                evidence=(
-                    Evidence(
-                        source="split",
-                        kind="ordering",
-                        description=(
-                            "the training window ends after the test window starts"
-                        ),
-                        location=time_col,
-                        observed="max(train time) > min(test time)",
-                        expected="max(train time) <= min(test time)",
-                    ),
-                ),
-            )
-        ]
+        return [temporal_overlap_finding(time_col, a, b)]
     return []
 
 
@@ -321,34 +495,9 @@ def categorical_target_leaks(df, target, threshold=0.95, min_rows=50):
             yc = yy.value_counts(normalize=True)
             cond += (count / len(df)) * float(-(yc * np.log(yc)).sum())
         gain = 1.0 - (cond / base_entropy)
-        if gain >= 0.9:
-            sev = "high"
-        elif gain >= 0.8:
-            sev = "medium"
-        else:
+        if gain < 0.8:
             continue
-        out.append(
-            Finding(
-                sev,
-                "categorical_target_leakage",
-                c,
-                f"category almost determines target (entropy reduction={gain:.2f}, "
-                f"{n_unique} categories in {len(df)} rows); the column likely encodes the target",
-                evidence=(
-                    Evidence(
-                        source="data",
-                        kind="statistic",
-                        description="a categorical column almost determines the target",
-                        location=c,
-                        observed=(
-                            f"entropy reduction {gain:.2f} across {n_unique} "
-                            f"categories in {len(df)} rows"
-                        ),
-                        expected="entropy reduction below 0.80 for a feature",
-                    ),
-                ),
-            )
-        )
+        out.append(categorical_target_finding(c, gain, n_unique, len(df)))
     return out
 
 
@@ -404,27 +553,7 @@ def group_risk(df, group_col):
     share = float(sizes[sizes > 1].sum() / max(len(df), 1))
     if share < 0.5:
         return []
-    return [
-        Finding(
-            "medium",
-            "group_leakage_risk",
-            group_col,
-            f"{share:.0%} of rows share a {group_col} with other rows; a random split leaks entities, split by group",
-            evidence=(
-                Evidence(
-                    source="data",
-                    kind="statistic",
-                    description=(
-                        "most rows share a group identifier with other rows, so a "
-                        "random split can place one entity on both sides"
-                    ),
-                    location=group_col,
-                    observed=f"{share:.0%} of rows share a {group_col} with other rows",
-                    expected="below 50% of rows sharing a group",
-                ),
-            ),
-        )
-    ]
+    return [group_risk_finding(group_col, share)]
 
 
 def group_overlap(train, test, group_col):
@@ -434,27 +563,7 @@ def group_overlap(train, test, group_col):
     if not shared:
         return []
     n = int(test[group_col].isin(shared).sum())
-    return [
-        Finding(
-            "high",
-            "group_overlap",
-            group_col,
-            f"{len(shared)} {group_col} values in both splits ({n / len(test):.1%} of test rows)",
-            evidence=(
-                Evidence(
-                    source="split",
-                    kind="overlap",
-                    description=(
-                        "group identifiers occur in both splits, so a model can "
-                        "memorise the same entity"
-                    ),
-                    location=group_col,
-                    observed=f"{len(shared)} shared groups; {n} affected test rows",
-                    expected="0 shared groups",
-                ),
-            ),
-        )
-    ]
+    return [group_overlap_finding(group_col, len(shared), n, len(test))]
 
 
 def _bounded_pair(train, test, max_rows):
@@ -521,68 +630,14 @@ def feature_overlap(train, test, target=None, max_rows=50_000):
         conflicts = sum(
             1 for h, label in test_labels if label not in train_labels.get(h, set())
         )
-    rows = "row" if n == 1 else "rows"
-    if conflicts:
-        cro = "row" if conflicts == 1 else "rows"
-        lead = (
-            f"{conflicts} test {cro} in a {len(b)}-row sample of {total_test} rows"
-            if sampled
-            else f"{conflicts} test {cro}"
-        )
-        return [
-            Finding(
-                "high",
-                "feature_overlap",
-                "*",
-                f"{lead} share a feature vector with train rows but "
-                f"carry a different label; duplicate samples with conflicting labels "
-                f"leak across the split",
-                evidence=(
-                    Evidence(
-                        source="split",
-                        kind="overlap",
-                        description=(
-                            "test rows share a feature vector with train rows but "
-                            "carry a different label"
-                        ),
-                        observed=lead,
-                        expected="no shared feature vectors across the split",
-                    ),
-                ),
-            )
-        ]
-    if sampled:
-        detail = (
-            f"{n} of the {len(b)} test rows examined share an identical feature "
-            f"vector with train rows (a deterministic sample of {total_test} test "
-            f"and {total_train} train rows; the label column is ignored); "
-            f"deduplicate before splitting"
-        )
-    else:
-        detail = (
-            f"{n} test {rows} ({n / len(b):.1%}) share an identical feature vector with "
-            f"train rows (the label column is ignored); deduplicate before splitting"
-        )
     return [
-        Finding(
-            "medium",
-            "feature_overlap",
-            "*",
-            detail,
-            evidence=(
-                Evidence(
-                    source="split",
-                    kind="overlap",
-                    description=(
-                        "test rows share an identical feature vector with train rows"
-                    ),
-                    observed=(
-                        f"{n} of {len(b)} examined test rows"
-                        + (" (deterministic sample)" if sampled else "")
-                    ),
-                    expected="no identical feature vectors across the split",
-                ),
-            ),
+        feature_overlap_finding(
+            shared=n,
+            examined=len(b),
+            total_test=total_test,
+            total_train=total_train,
+            sampled=sampled,
+            conflicts=conflicts,
         )
     ]
 
@@ -623,38 +678,12 @@ def near_duplicate_overlap(train, test, target=None, max_rows=20_000, max_column
     n = int(right.isin(set(left)).sum())
     if n == 0:
         return []
-    if sampled:
-        detail = (
-            f"{n} of the {len(b)} test rows examined match a train row after "
-            f"case/whitespace normalisation and rounding numbers to 4 decimals "
-            f"(a deterministic sample of {total_test} test and {total_train} train "
-            f"rows); check for near-duplicate samples before splitting"
-        )
-        observed = f"{n} of {len(b)} examined test rows matched ({total_test} declared)"
-    else:
-        detail = (
-            f"{n} test rows ({n / len(b):.1%}) match a train row after "
-            f"case/whitespace normalisation and rounding numbers to 4 decimals; "
-            f"check for near-duplicate samples before splitting"
-        )
-        observed = f"{n} of {len(b)} test rows matched"
     return [
-        Finding(
-            "medium",
-            "near_duplicate_overlap",
-            "*",
-            detail,
-            evidence=(
-                Evidence(
-                    source="split",
-                    kind="duplicate",
-                    description=(
-                        "test rows match train rows after case/whitespace and "
-                        "numeric normalisation"
-                    ),
-                    observed=observed,
-                    expected="0 matches after normalisation",
-                ),
-            ),
+        near_duplicate_finding(
+            matches=n,
+            examined=len(b),
+            total_test=total_test,
+            total_train=total_train,
+            sampled=sampled,
         )
     ]

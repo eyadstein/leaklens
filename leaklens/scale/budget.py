@@ -1,0 +1,253 @@
+"""Resource budgets, temp workspace and cancellation for large audits.
+
+Everything a scaled audit is allowed to consume is declared here: input size,
+row and column counts, chunk size, memory for sorting blocks, temp disk, wall
+clock.  The defaults are conservative for an 8 GB laptop: the audit itself is
+designed to peak well under a gigabyte, and the temp budget is a ceiling that
+is checked before any data is written.
+
+Nothing in this module imports FastAPI or touches the network.  The temp
+workspace is a private directory under the OS temp root (never the repository)
+that is removed on exit, including on error and on cancellation.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+MIB = 1024 * 1024
+GIB = 1024 * MIB
+
+# Kinds are part of the public error contract: callers map them to exit codes
+# and the workspace maps them to a state, so keep the vocabulary closed.
+KINDS = frozenset({"input", "memory", "disk", "time", "cancelled", "parse", "format"})
+
+RESERVE_BYTES = 256 * MIB
+
+
+class ScaleError(RuntimeError):
+    """A resource or input limit stopped the audit; never a partial result."""
+
+    def __init__(self, kind: str, message: str):
+        if kind not in KINDS:
+            raise ValueError(f"unknown scale error kind: {kind}")
+        super().__init__(message)
+        self.kind = kind
+        self.message = message
+
+
+@dataclass(frozen=True)
+class ResourceBudget:
+    """Hard ceilings for one large audit.
+
+    ``memory_bytes`` bounds the working set of any single sort/merge block;
+    ``temp_bytes`` bounds every file the audit writes outside the input.
+    """
+
+    max_bytes: int = GIB
+    max_rows: int = 25_000_000
+    max_columns: int = 500
+    chunk_rows: int = 100_000
+    memory_bytes: int = 512 * MIB
+    temp_bytes: int = 4 * GIB
+    timeout_seconds: float = 1_800.0
+    temp_dir: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.max_bytes < 1 * MIB:
+            raise ScaleError("input", "max_bytes must be at least 1 MiB")
+        if self.max_rows < 1:
+            raise ScaleError("input", "max_rows must be at least 1")
+        if self.max_columns < 2:
+            raise ScaleError("input", "max_columns must be at least 2")
+        if not 1 <= self.chunk_rows <= 1_000_000:
+            raise ScaleError("input", "chunk_rows must be between 1 and 1,000,000")
+        if self.memory_bytes < 32 * MIB:
+            raise ScaleError("memory", "memory_bytes must be at least 32 MiB")
+        if self.temp_bytes < 64 * MIB:
+            raise ScaleError("disk", "temp_bytes must be at least 64 MiB")
+        if not 1.0 <= self.timeout_seconds <= 86_400.0:
+            raise ScaleError("time", "timeout_seconds must be between 1 and 86400")
+
+    @property
+    def block_values(self) -> int:
+        """uint64 values held by one sort block, at most a quarter of the budget."""
+        return max(250_000, min(4_000_000, self.memory_bytes // (4 * 8)))
+
+    def replaced(self, **changes: object) -> ResourceBudget:
+        return replace(self, **changes)
+
+    def public_dict(self) -> dict[str, object]:
+        return {
+            "max_bytes": self.max_bytes,
+            "max_rows": self.max_rows,
+            "max_columns": self.max_columns,
+            "chunk_rows": self.chunk_rows,
+            "memory_bytes": self.memory_bytes,
+            "temp_bytes": self.temp_bytes,
+            "timeout_seconds": self.timeout_seconds,
+        }
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> ResourceBudget:
+        source = os.environ if env is None else env
+        return cls(
+            max_bytes=_env_int(source, "LEAKLENS_SCALE_MAX_BYTES", GIB, MIB, 64 * GIB),
+            max_rows=_env_int(
+                source, "LEAKLENS_SCALE_MAX_ROWS", 25_000_000, 10, 2_000_000_000
+            ),
+            max_columns=_env_int(source, "LEAKLENS_SCALE_MAX_COLUMNS", 500, 2, 20_000),
+            chunk_rows=_env_int(
+                source, "LEAKLENS_SCALE_CHUNK_ROWS", 100_000, 1, 1_000_000
+            ),
+            memory_bytes=_env_int(source, "LEAKLENS_SCALE_MEMORY_MB", 512, 32, 8_192)
+            * MIB,
+            temp_bytes=_env_int(
+                source, "LEAKLENS_SCALE_TEMP_MB", 4 * 1024, 64, 64 * 1024
+            )
+            * MIB,
+            timeout_seconds=float(
+                _env_int(source, "LEAKLENS_SCALE_TIMEOUT", 1_800, 1, 86_400)
+            ),
+        )
+
+
+def _env_int(
+    source: dict[str, str], key: str, default: int, low: int, high: int
+) -> int:
+    raw = source.get(key)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, value))
+
+
+def planned_temp_bytes(input_bytes: int) -> int:
+    """Temp space this audit needs: fixed-width digests plus sort scratch."""
+    return int(input_bytes * 1.5) + 128 * MIB
+
+
+def preflight(budget: ResourceBudget, directory: Path, needed: int) -> None:
+    """Refuse before writing when the temp volume cannot hold the job."""
+    needed = min(int(needed), budget.temp_bytes)
+    target = directory
+    while not target.exists() and target != target.parent:
+        target = target.parent
+    try:
+        free = shutil.disk_usage(target).free
+    except OSError as exc:
+        raise ScaleError(
+            "disk", f"cannot inspect temp space at {target}: {exc}"
+        ) from None
+    if free < needed + RESERVE_BYTES:
+        raise ScaleError(
+            "disk",
+            f"the audit needs about {needed / MIB:.0f} MiB of temp space but "
+            f"{target} has {free / MIB:.0f} MiB free; free up disk space or pass "
+            "a different --temp-dir",
+        )
+
+
+class CancelToken:
+    """Cooperative cancellation checked between chunks and sort blocks."""
+
+    __slots__ = ("_event",)
+
+    def __init__(self, event: threading.Event | None = None) -> None:
+        self._event = event or threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._event.is_set()
+
+    def check(self) -> None:
+        if self._event.is_set():
+            raise ScaleError("cancelled", "the audit was cancelled")
+
+
+class Deadline:
+    """Wall-clock budget; checked between chunks so a scan can stop safely."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = float(seconds)
+        self.started = time.monotonic()
+
+    @property
+    def elapsed(self) -> float:
+        return time.monotonic() - self.started
+
+    def check(self) -> None:
+        if self.elapsed > self.seconds:
+            raise ScaleError(
+                "time",
+                f"the audit exceeded its {self.seconds:g}s time budget; raise "
+                "--timeout or audit a smaller file",
+            )
+
+
+class TempWorkspace:
+    """A private directory removed on exit, including on error."""
+
+    def __init__(self, budget: ResourceBudget, prefix: str = "leaklens-scale-"):
+        root = Path(budget.temp_dir) if budget.temp_dir else None
+        if root is not None:
+            root.mkdir(parents=True, exist_ok=True)
+        self.path = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+        self.budget = budget
+        self._written = 0
+
+    def file(self, name: str) -> Path:
+        target = self.path / name
+        return target
+
+    def track(self, size: int) -> None:
+        self._written += int(size)
+        if self._written > self.budget.temp_bytes:
+            raise ScaleError(
+                "disk",
+                f"temporary files exceeded the {self.budget.temp_bytes / MIB:.0f} MiB "
+                "temp budget; raise --temp-mb or audit a smaller file",
+            )
+
+    @property
+    def written(self) -> int:
+        return self._written
+
+    def measure(self) -> int:
+        total = 0
+        for entry in self.path.rglob("*"):
+            if entry.is_file():
+                try:
+                    total += entry.stat().st_size
+                except OSError:
+                    pass
+        return total
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.path, ignore_errors=True)
+
+    def __enter__(self):  # noqa: PYI034 - 3.10 has no typing.Self
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.cleanup()
+
+
+ProgressFn = Callable[[int, int], None]
+
+
+def no_progress(rows: int, done_bytes: int) -> None:  # pragma: no cover - default
+    return None
