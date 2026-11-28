@@ -323,6 +323,70 @@ const main = async () => {
             check(landing.opened, `${label}: mobile navigation did not open`);
             check(landing.closed, `${label}: Escape did not close the mobile navigation`);
           }
+
+          const universe = await evaluate(
+            cdp,
+            sessionId,
+            `(async () => {
+              const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+              const root = document.documentElement;
+              const previousBehavior = root.style.scrollBehavior;
+              root.style.scrollBehavior = "auto";
+              const total = root.scrollHeight;
+              for (let y = 0; y < total; y += Math.round(innerHeight * 0.9)) {
+                scrollTo(0, y);
+                await wait(90);
+              }
+              scrollTo(0, 0);
+              await wait(120);
+              const scenes = [...document.querySelectorAll("[data-scene]")].map((canvas) => ({
+                scene: canvas.dataset.scene,
+                ready: canvas.dataset.ready === "true",
+                off: canvas.dataset.webgl === "off",
+                bytes: canvas.width > 1 ? canvas.toDataURL("image/png").length : 0,
+              }));
+              const section = document.getElementById("journey");
+              const at = (ratio) => {
+                const top = section.getBoundingClientRect().top + scrollY;
+                const span = Math.max(1, section.offsetHeight - innerHeight);
+                scrollTo(0, top + Math.round(span * ratio));
+              };
+              const on = () =>
+                [...section.querySelectorAll("[data-chapter]")].findIndex((node) => node.classList.contains("is-on"));
+              at(0.5);
+              await wait(200);
+              const first = on();
+              at(1);
+              await wait(200);
+              const second = on();
+              root.style.scrollBehavior = previousBehavior;
+              return {
+                scenes,
+                first,
+                second,
+                pathwayLabels: document.querySelectorAll(".pathway-label").length,
+                benchLabels: document.querySelectorAll(".bench-label").length,
+              };
+            })()`
+          );
+          const rendered = universe.scenes.filter((scene) => scene.ready);
+          check(universe.scenes.length === 4, `${label}: expected four homepage scenes, found ${universe.scenes.length}`);
+          check(
+            universe.scenes.every((scene) => scene.ready || scene.off),
+            `${label}: a homepage scene neither rendered nor fell back`
+          );
+          check(
+            rendered.every((scene) => scene.bytes > 2000),
+            `${label}: a homepage scene canvas appears blank`
+          );
+          check(universe.second === 2, `${label}: the scroll journey did not reach its last chapter`);
+          check(universe.first <= universe.second, `${label}: the scroll journey chapters run backwards`);
+          if (rendered.some((scene) => scene.scene === "detections")) {
+            check(universe.pathwayLabels === 6, `${label}: expected 6 detection pathways, found ${universe.pathwayLabels}`);
+          }
+          if (rendered.some((scene) => scene.scene === "benchmarks")) {
+            check(universe.benchLabels === 14, `${label}: expected 7 benchmark columns and 7 names, found ${universe.benchLabels}`);
+          }
         }
 
         if (page === "demo.html") {
@@ -336,6 +400,22 @@ const main = async () => {
           );
           check(fixtureCounts.total === 8, `${label}: expected 8 built fixtures, found ${fixtureCounts.total}`);
           check(fixtureCounts.visible === 3, `${label}: expected 3 visible code fixtures, found ${fixtureCounts.visible}`);
+          const constellation = await evaluate(
+            cdp,
+            sessionId,
+            `(() => {
+              const canvas = document.querySelector("[data-scene='demo']");
+              return {
+                ready: canvas?.dataset.ready === "true",
+                off: canvas?.dataset.webgl === "off",
+                labels: document.querySelectorAll("[data-scene='demo'] ~ span").length,
+              };
+            })()`
+          );
+          check(constellation.ready || constellation.off, `${label}: demo constellation neither rendered nor fell back`);
+          if (constellation.ready) {
+            check(constellation.labels === 8, `${label}: expected 8 constellation labels, found ${constellation.labels}`);
+          }
           const demo = await evaluate(
             cdp,
             sessionId,
@@ -509,6 +589,20 @@ const main = async () => {
           check(live.dropzone, `${label}: drag-and-drop zone missing`);
           check(live.status, `${label}: live status region missing`);
           check(/connect a backend/i.test(live.previewNote), `${label}: preview does not explain the offline state`);
+          const liveField = await evaluate(
+            cdp,
+            sessionId,
+            `(() => {
+              const canvas = document.querySelector("[data-scene='live']");
+              return {
+                ready: canvas?.dataset.ready === "true",
+                off: canvas?.dataset.webgl === "off",
+                bytes: canvas && canvas.width > 1 ? canvas.toDataURL("image/png").length : 0,
+              };
+            })()`
+          );
+          check(liveField.ready || liveField.off, `${label}: live header field neither rendered nor fell back`);
+          if (liveField.ready) check(liveField.bytes > 2000, `${label}: live header field appears blank`);
         }
 
         if (page === "docs.html") {
@@ -638,6 +732,25 @@ const main = async () => {
               );
             }
           }
+          const ambient = await evaluate(
+            cdp,
+            sessionId,
+            `(() => {
+              const canvas = document.querySelector("[data-scene='docs']");
+              const main = document.querySelector("main");
+              return {
+                ready: canvas?.dataset.ready === "true",
+                off: canvas?.dataset.webgl === "off",
+                bytes: canvas && canvas.width > 1 ? canvas.toDataURL("image/png").length : 0,
+                mainZ: Number(getComputedStyle(main).zIndex) || 0,
+                text: main.innerText.trim().length,
+              };
+            })()`
+          );
+          check(ambient.ready || ambient.off, `${label}: docs ambient field neither rendered nor fell back`);
+          check(ambient.mainZ >= 1, `${label}: docs content is not layered above the ambient field`);
+          check(ambient.text > 5000, `${label}: docs body text is missing`);
+          if (ambient.ready) check(ambient.bytes > 1000, `${label}: docs ambient field appears blank`);
         }
 
         const pageErrors = cdp.events.filter(

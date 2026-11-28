@@ -40,6 +40,8 @@ REQUIRED_ASSETS = [
     "assets/demo.js",
     "assets/demo-engine.mjs",
     "assets/hero3d.js",
+    "assets/universe.js",
+    "assets/universe.css",
     "assets/fixtures.mjs",
     "assets/live.js",
     "assets/live-engine.mjs",
@@ -379,7 +381,7 @@ def check_site_structure(payload: dict) -> None:
     for needle in (":focus-visible", ".skip-link", ".sr-only"):
         if needle not in css:
             fail(f"site.css: missing {needle}")
-    for name in ("site.js", "demo.js", "hero3d.js", "demo-engine.mjs"):
+    for name in ("site.js", "demo.js", "hero3d.js", "universe.js", "demo-engine.mjs"):
         text = (DOCS / "assets" / name).read_text(encoding="utf-8")
         if "http://" in text or "https://" in text:
             fail(f"assets/{name}: network URL found in frontend JavaScript")

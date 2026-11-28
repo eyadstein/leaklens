@@ -1,0 +1,504 @@
+/* LeakLens universe layer - glass, depth and the WebGL scenes. Loaded after
+   site.css so every page shares one palette: turquoise core, violet and
+   electric-cyan accents, deep navy behind it all. */
+
+/* Hero field -------------------------------------------------------------- */
+.hero {
+  position: relative;
+  isolation: isolate;
+}
+
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(900px 520px at 72% 34%, rgba(34, 211, 238, 0.09), transparent 66%),
+    radial-gradient(760px 420px at 12% 6%, rgba(167, 139, 250, 0.08), transparent 70%);
+}
+
+.hero-field {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  opacity: 0.72;
+  pointer-events: none;
+  mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
+}
+
+.hero-grid {
+  position: relative;
+  z-index: 1;
+}
+
+/* Scroll journey ---------------------------------------------------------- */
+.journey {
+  position: relative;
+  height: 280vh;
+  background:
+    radial-gradient(900px 520px at 50% 42%, rgba(34, 211, 238, 0.07), transparent 68%),
+    linear-gradient(180deg, var(--ink) 0%, #04080e 42%, var(--ink) 100%);
+}
+
+.journey-sticky {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  overflow: hidden;
+}
+
+.journey-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+.journey-hud {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+  padding-top: calc(var(--header-h) + 30px);
+  padding-bottom: 34px;
+  background: linear-gradient(180deg, rgba(4, 8, 14, 0.82), rgba(4, 8, 14, 0.18) 34%, rgba(4, 8, 14, 0.9));
+}
+
+.journey-head {
+  max-width: 40rem;
+}
+
+.journey-head h2 {
+  margin: 10px 0 0;
+}
+
+.journey-head p {
+  max-width: 34rem;
+  color: var(--muted);
+}
+
+.journey-meter {
+  display: flex;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--faint);
+  letter-spacing: 0.04em;
+}
+
+.journey-count {
+  font-size: clamp(1.9rem, 4vw, 2.8rem);
+  line-height: 1;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+.journey-rail {
+  position: relative;
+  flex: 1 1 180px;
+  max-width: 320px;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(133, 171, 209, 0.16);
+  overflow: hidden;
+}
+
+.journey-rail i {
+  display: block;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(0.02);
+  background: linear-gradient(90deg, var(--accent), var(--cyan) 46%, var(--violet));
+}
+
+.journey-chapters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-self: end;
+}
+
+.journey-chapter {
+  padding: 16px 18px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: rgba(10, 19, 30, 0.62);
+  backdrop-filter: blur(12px);
+  opacity: 0.34;
+  transition: opacity 380ms ease, border-color 380ms ease, box-shadow 380ms ease;
+}
+
+.journey-chapter.is-on {
+  opacity: 1;
+  border-color: rgba(94, 234, 212, 0.38);
+  box-shadow: 0 0 42px rgba(94, 234, 212, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.journey-chapter b {
+  display: block;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.journey-chapter h3 {
+  margin: 8px 0 6px;
+  font-size: 1rem;
+}
+
+.journey-chapter p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.55;
+}
+
+/* Detection pathways ------------------------------------------------------ */
+.pathway {
+  position: relative;
+  height: 360px;
+  margin: 4px 0 26px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(620px 320px at 50% 58%, rgba(34, 211, 238, 0.08), transparent 70%),
+    rgba(5, 11, 18, 0.72);
+  overflow: hidden;
+}
+
+.pathway canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pathway-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  white-space: nowrap;
+  pointer-events: none;
+  transition: color 220ms ease, opacity 220ms ease;
+}
+
+.pathway-hint {
+  position: absolute;
+  left: 16px;
+  bottom: 12px;
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+/* Benchmark columns ------------------------------------------------------- */
+.bench-viz {
+  position: relative;
+  height: 340px;
+  margin-top: 26px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(680px 300px at 50% 70%, rgba(167, 139, 250, 0.08), transparent 72%),
+    rgba(5, 11, 18, 0.72);
+  overflow: hidden;
+}
+
+.bench-viz canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.bench-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.bench-name {
+  font-size: 0.54rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.bench-caption {
+  margin: 12px 0 0;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  color: var(--faint);
+  line-height: 1.6;
+}
+
+/* Demo constellation ------------------------------------------------------ */
+.constellation {
+  position: relative;
+  height: 300px;
+  margin-top: 28px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(520px 280px at 50% 52%, rgba(94, 234, 212, 0.07), transparent 72%),
+    rgba(5, 11, 18, 0.7);
+  overflow: hidden;
+}
+
+.constellation canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.constellation-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  color: var(--muted);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease, color 200ms ease;
+}
+
+.constellation-label.is-on {
+  opacity: 0.82;
+}
+
+.constellation-label.is-active {
+  opacity: 1;
+  color: var(--accent);
+}
+
+/* Axis labels on the split field ----------------------------------------- */
+.field-panel {
+  position: relative;
+}
+
+.field-panel #leak-canvas {
+  position: relative;
+  z-index: 1;
+}
+
+.axis-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 2;
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+
+/* Live scan field --------------------------------------------------------- */
+.live-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.live-field {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  opacity: 0.66;
+  pointer-events: none;
+  mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
+}
+
+.live-hero .shell {
+  position: relative;
+  z-index: 1;
+}
+
+.live-field[data-scanning="true"] {
+  opacity: 0.9;
+}
+
+/* Documentation ambience -------------------------------------------------- */
+.docs-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.docs-page main,
+.docs-page .site-footer {
+  position: relative;
+  z-index: 1;
+}
+
+/* Shared scene chrome ----------------------------------------------------- */
+.scene-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 90;
+  max-width: 280px;
+  padding: 10px 12px;
+  border: 1px solid rgba(94, 234, 212, 0.24);
+  border-radius: 10px;
+  background: rgba(5, 11, 18, 0.94);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+  font-size: 0.72rem;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.scene-tip.is-on {
+  opacity: 1;
+}
+
+.scene-tip strong {
+  display: block;
+  margin-bottom: 2px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  color: var(--accent);
+}
+
+.scene-tip span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.68rem;
+  line-height: 1.45;
+}
+
+.scene-note {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line-soft);
+  background: rgba(5, 11, 18, 0.9);
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  color: var(--faint);
+}
+
+.scene-fallback canvas {
+  opacity: 0.16;
+  filter: grayscale(1);
+}
+
+/* Layout ----------------------------------------------------------------- */
+@media (max-width: 900px) {
+  .journey {
+    height: 260vh;
+  }
+
+  .journey-chapters {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .js .journey-chapter {
+    display: none;
+  }
+
+  .js .journey-chapter.is-on {
+    display: block;
+  }
+
+  .journey-chapter {
+    opacity: 1;
+    padding: 12px 14px;
+  }
+
+  .pathway,
+  .bench-viz {
+    height: 260px;
+  }
+
+  .constellation {
+    height: 240px;
+  }
+
+  .constellation-label {
+    font-size: 0.56rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .journey {
+    height: 240vh;
+  }
+
+  .journey-head h2 {
+    font-size: clamp(1.5rem, 7vw, 2rem);
+  }
+
+  .journey-head p {
+    display: none;
+  }
+
+  .pathway,
+  .bench-viz {
+    height: 220px;
+  }
+
+  .pathway-label {
+    font-size: 0.54rem;
+  }
+
+  .constellation {
+    height: 210px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .journey-chapter,
+  .pathway-label,
+  .constellation-label,
+  .axis-label,
+  .scene-tip {
+    transition: none;
+  }
+
+  .hero-field,
+  .live-field {
+    opacity: 0.5;
+  }
+}

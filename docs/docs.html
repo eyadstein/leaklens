@@ -15,10 +15,12 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/universe.css">
 <script>document.documentElement.classList.add("js");</script>
 </head>
-<body>
+<body class="docs-page">
 <a class="skip-link" href="#main">Skip to content</a>
+<canvas class="docs-ambient" data-scene="docs" aria-hidden="true"></canvas>
 
 <header class="site-header" data-header>
   <div class="shell header-inner">
@@ -551,6 +553,7 @@ python -m leaklens.public_api</code></pre>
   </div>
 </footer>
 
+<script type="module" src="assets/universe.js"></script>
 <script src="assets/site.js" defer></script>
 </body>
 </html>

@@ -15,6 +15,7 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/universe.css">
 <script>document.documentElement.classList.add("js");</script>
 </head>
 <body>
@@ -48,6 +49,7 @@
 
   <!-- Hero ---------------------------------------------------------------- -->
   <section class="hero">
+    <canvas class="hero-field" data-scene="hero" aria-hidden="true"></canvas>
     <div class="shell hero-grid">
       <div>
         <p class="eyebrow">Data leakage audit · Python CLI</p>
@@ -112,6 +114,41 @@
     </div>
   </div>
 
+  <!-- Scroll journey ------------------------------------------------------ -->
+  <section class="journey" id="journey" data-journey aria-labelledby="journey-title">
+    <div class="journey-sticky">
+      <canvas class="journey-canvas" data-scene="journey" aria-hidden="true"></canvas>
+      <div class="shell journey-hud">
+        <div class="journey-head">
+          <p class="eyebrow">The split, in motion</p>
+          <h2 id="journey-title">One table. Two sides. Twenty rows that never left.</h2>
+          <div class="journey-meter">
+            <span class="journey-count" data-journey-count>0</span>
+            <span>of 20 exact duplicates cross the line</span>
+            <span class="journey-rail" aria-hidden="true"><i data-journey-rail></i></span>
+          </div>
+        </div>
+        <div class="journey-chapters">
+          <article class="journey-chapter is-on" data-chapter>
+            <b>01 · The split</b>
+            <h3>90 rows train, 90 rows test</h3>
+            <p>The recorded <code>overlap_exact</code> fixture holds 180 rows. LeakLens splits it into two equal halves and keeps one half held out.</p>
+          </article>
+          <article class="journey-chapter" data-chapter>
+            <b>02 · The crossing</b>
+            <h3>20 rows appear on both sides</h3>
+            <p>Matching row hashes land in train and test. The evidence record counts 20 duplicated test rows; it is a measurement, not a guess.</p>
+          </article>
+          <article class="journey-chapter" data-chapter>
+            <b>03 · The verdict</b>
+            <h3>The holdout is partly memory</h3>
+            <p><code>split_overlap</code> fires high severity because the held-out score can no longer separate memorisation from generalisation.</p>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- Why leakage --------------------------------------------------------- -->
   <section class="section" aria-labelledby="why-title">
     <div class="shell">
@@ -167,7 +204,7 @@ feeds the split</code></pre>
           <button class="button button-small button-secondary" type="button" data-dup-toggle aria-pressed="true">Hide duplicates</button>
           <a class="button button-small" href="demo.html#overlap_exact">Open the split demo</a>
         </div>
-        <p class="field-caption">Drag to rotate, or focus the canvas and use the arrow keys. Coordinates are log amount, hour and distance — the same features the exact-overlap check hashes. This is a 2-D projection of a 3-D scene, drawn locally with canvas; no WebGL or external library.</p>
+        <p class="field-caption">Drag to rotate, or focus the canvas and use the arrow keys. Coordinates are log amount, hour and distance — the same features the exact-overlap check hashes. The scene is drawn locally with WebGL2; if the browser cannot provide it, the caption and <a href="demo.html#overlap_exact">recorded split demo</a> still carry the evidence.</p>
       </div>
       <div class="field-panel reveal">
         <div class="field-legend" aria-hidden="true">
@@ -175,7 +212,7 @@ feeds the split</code></pre>
           <span><i class="test"></i> test</span>
           <span><i class="dup"></i> both</span>
         </div>
-        <canvas id="leak-canvas" width="640" height="430" tabindex="0" role="img" aria-label="3-D scatter plot of 90 train rows and 90 test rows from the exact-overlap fixture. 20 test rows also appear in train and are highlighted in red."></canvas>
+        <canvas id="leak-canvas" width="640" height="430" tabindex="0" role="img" aria-label="3-D scatter plot of 90 train rows and 90 test rows from the exact-overlap fixture. 20 test rows also appear in train and are highlighted in red." data-fallback="The 3-D split field needs WebGL2 in this browser. The same rows are listed in the split demo."></canvas>
         <p class="canvas-hint">drag to rotate · arrow keys when focused</p>
       </div>
     </div>
@@ -188,6 +225,16 @@ feeds the split</code></pre>
         <p class="eyebrow">Coverage</p>
         <h2 id="detections-title">What LeakLens looks for</h2>
         <p class="lead">65 detector kinds across code, datasets, splits, SQL, text, images and deep-learning artifacts. Each finding names the exact rule, the line or column, and a concrete fix. Severity reflects how confident the check is — not how scary the label sounds.</p>
+      </div>
+
+      <div class="pathway">
+        <canvas
+          data-scene="detections"
+          role="img"
+          aria-label="Three-dimensional map of six detector categories linked to a central audit core: dataset statistics, split integrity, pipeline order, tuning and cross-validation, time order, and reproducibility."
+          data-fallback="The category map needs WebGL2. The same six categories are the filter chips below."
+        ></canvas>
+        <p class="pathway-hint">hover a category · click to filter the cards</p>
       </div>
 
       <div class="filter-bar">
@@ -380,6 +427,15 @@ feeds the split</code></pre>
           <small>9 leaky / 3 clean · precision 1.00 · recall 1.00 · authored fixtures only</small>
         </div>
       </div>
+      <div class="bench-viz">
+        <canvas
+          data-scene="benchmarks"
+          role="img"
+          aria-label="Recorded benchmark counts as columns: 63 leaky and 54 clean scanner cases, 32 advanced cases, 9 leaky and 3 clean dataset cases, and 5 real-world leaks with 3 clean notebooks."
+          data-fallback="The benchmark columns need WebGL2. The same recorded counts are in the cards above."
+        ></canvas>
+      </div>
+      <p class="bench-caption">Column heights are the recorded case counts from <code>docs/BENCHMARK.md</code>, <code>docs/DATA_BENCHMARK.md</code> and <code>docs/REALWORLD.md</code>. Hover a column for its source. Every case is an authored fixture, not a population estimate.</p>
       <p class="caveat caveat-strong"><strong>Real-world evidence is thinner.</strong> The evaluation in <a href="REALWORLD.md">docs/REALWORLD.md</a> has only 8 labels: 5 confirmed leaks and 3 legitimate notebooks, drawn from 60 public notebooks. The other 52 are unlabelled and excluded, so treat its precision and recall as a smoke check, not a population estimate. A second, separate track measures only the optional AI layer: 48 reviewed pipeline units from 12 public repositories in <a href="https://github.com/eyadstein/leaklens/blob/main/docs/AI_REALWORLD.md" rel="noopener">docs/AI_REALWORLD.md</a>. The two are never combined into one score, and neither is an independent-validation or reviewer-agreement claim.</p>
       <p class="caveat">Run them yourself: <code>python -m leaklens.bench</code> (which also scores the advanced cases), <code>python -m leaklens.bench_data</code>. Generated reports live in <a href="https://github.com/eyadstein/leaklens/blob/main/docs/BENCHMARK.md" rel="noopener">docs/BENCHMARK.md</a> and <a href="https://github.com/eyadstein/leaklens/blob/main/docs/DATA_BENCHMARK.md" rel="noopener">docs/DATA_BENCHMARK.md</a>.</p>
     </div>
@@ -516,6 +572,7 @@ feeds the split</code></pre>
   </div>
 </footer>
 
+<script type="module" src="assets/universe.js"></script>
 <script type="module" src="assets/hero3d.js"></script>
 <script src="assets/site.js" defer></script>
 <script>

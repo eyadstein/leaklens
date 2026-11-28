@@ -15,6 +15,7 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/universe.css">
 <script>document.documentElement.classList.add("js");</script>
 </head>
 <body>
@@ -60,6 +61,15 @@
         command shown with each result, or connect a backend on the
         <a href="live.html">live scan page</a>.
       </p>
+      <div class="constellation">
+        <canvas
+          data-scene="demo"
+          role="img"
+          aria-label="Interactive constellation of the eight recorded fixtures: three code fixtures, three dataset fixtures, and two split fixtures, coloured by their findings."
+          data-fallback="The fixture constellation needs WebGL2. The same eight fixtures are the list below."
+        ></canvas>
+      </div>
+      <p class="field-caption">Eight fixtures, one map. Click a node to open that recorded audit below; the sidebar stays in charge of selection.</p>
     </div>
   </section>
 
@@ -167,6 +177,7 @@
   </div>
 </footer>
 
+<script type="module" src="assets/universe.js"></script>
 <script type="module" src="assets/demo.js"></script>
 <script src="assets/site.js" defer></script>
 </body>

@@ -21,6 +21,11 @@
   --warn-soft: rgba(247, 198, 90, 0.1);
   --safe: #7ee787;
   --safe-soft: rgba(126, 231, 135, 0.1);
+  --violet: #a78bfa;
+  --cyan: #22d3ee;
+  --violet-soft: rgba(167, 139, 250, 0.12);
+  --glass: rgba(14, 26, 39, 0.6);
+  --glass-line: rgba(167, 139, 250, 0.2);
   --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --radius-lg: 22px;

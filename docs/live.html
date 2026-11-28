@@ -15,6 +15,7 @@
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/universe.css">
 <script>document.documentElement.classList.add("js");</script>
 </head>
 <body>
@@ -45,6 +46,7 @@
 
 <main id="main">
   <section class="page-hero live-hero">
+    <canvas class="live-field" data-scene="live" aria-hidden="true"></canvas>
     <div class="shell">
       <nav class="breadcrumb" aria-label="Breadcrumb">
         <a href="index.html">Home</a><span aria-hidden="true">/</span><span>Live scan</span>
@@ -56,6 +58,7 @@
         <strong>The public site is static.</strong>
         GitHub Pages cannot execute Python. The scan runs only after you connect a real LeakLens API; when none is connected, the page says so and links to the prerecorded demo.
       </p>
+      <p class="field-caption">The grid behind this header is a visualisation of connection and request state. It animates only while a real request is in flight; it is never a simulated scan.</p>
     </div>
   </section>
 
@@ -373,6 +376,7 @@ python -m leaklens.public_api</code></pre>
   </div>
 </footer>
 
+<script type="module" src="assets/universe.js"></script>
 <script src="assets/live-config.js"></script>
 <script type="module" src="assets/live.js"></script>
 <script src="assets/site.js" defer></script>
