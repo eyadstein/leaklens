@@ -33,6 +33,17 @@ const COLORS = {
   white: hex("#eaf6ff"),
 };
 
+/* Device budget. Full-screen fragment work is the expensive part of every
+   scene, so the pixel ratio and the baked nebula scale are the two knobs that
+   matter. Nothing is removed on capable hardware. */
+const DEVICE = (() => {
+  const coarse = matchMedia("(pointer: coarse)").matches;
+  const cores = navigator.hardwareConcurrency || 8;
+  const memory = navigator.deviceMemory || 8;
+  const low = cores <= 4 || memory <= 4;
+  return { coarse, low, dprCap: low ? 1.1 : coarse ? 1.45 : 1.75, detail: low ? 0.62 : 1 };
+})();
+
 /* --- mat4 (column-major, gl-matrix layout) ------------------------------- */
 const perspective = (out, fovy, aspect, near, far) => {
   const f = 1 / Math.tan(fovy / 2);
@@ -154,13 +165,13 @@ void main() {
   vec2 d = gl_PointCoord - vec2(0.5);
   float dist = length(d);
   if (dist > 0.5) discard;
-  float core = smoothstep(0.5, 0.07, dist);
-  float halo = smoothstep(0.5, 0.11, dist);
-  float rim = smoothstep(0.46, 0.3, dist) - smoothstep(0.3, 0.16, dist);
+  float core = smoothstep(0.5, 0.09, dist);
+  float halo = smoothstep(0.5, 0.2, dist);
+  float rim = smoothstep(0.46, 0.28, dist) - smoothstep(0.28, 0.14, dist);
   // Cold inner core, violet prismatic rim: one sprite reads as a light, not a dot.
   vec3 color = mix(vColor, vColor * vec3(0.8, 0.95, 1.15), halo * 0.22);
   color = mix(color, vec3(0.72, 0.6, 1.0), rim * 0.3);
-  float alpha = (core * 0.82 + halo * halo * 0.5) * vAlpha;
+  float alpha = (core * 0.86 + halo * halo * 0.34) * vAlpha;
   alpha *= 1.0 - vFog * 0.92;
   if (alpha < 0.004) discard;
   color = mix(color, uFogColor, vFog * 0.8);
@@ -235,7 +246,10 @@ void main() {
   gl_Position = vec4(p[gl_VertexID], 0.0, 1.0);
 }`;
 
-const BG_FS = `#version 300 es
+/* The nebula is baked once per resize at a fraction of the canvas. It is soft
+   by nature, so the lower resolution is invisible, and the full-screen shader
+   drops from 15 noise octaves per pixel to one texture fetch. */
+const BG_BAKE_FS = `#version 300 es
 precision highp float;
 uniform vec2 uRes;
 uniform vec3 uTop;
@@ -243,7 +257,6 @@ uniform vec3 uBottom;
 uniform vec3 uGlowColor;
 uniform vec2 uGlowPos;
 uniform float uGlowPower;
-uniform float uAlpha;
 uniform float uTime;
 out vec4 outColor;
 float hash(vec2 p) {
@@ -262,7 +275,7 @@ float noise(vec2 p) {
 float fbm(vec2 p) {
   float v = 0.0;
   float a = 0.5;
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 4; i++) {
     v += a * noise(p);
     p = p * 2.03 + vec2(17.0, 9.0);
     a *= 0.5;
@@ -282,22 +295,43 @@ void main() {
   neb = smoothstep(0.3, 0.92, neb);
   color += uGlowColor * neb * 0.07;
 
-  // Primary and counter glow: the composition has two light sources.
+  // Primary and counter glow: the composition has two light sources. On a
+  // narrow (portrait) canvas the same glow would fill the whole frame, so it
+  // is damped to keep the depth of the desktop composition.
+  float narrow = smoothstep(0.8, 1.7, aspect);
+  float gain = 0.35 + 0.65 * narrow;
   vec2 delta = (uv - uGlowPos) * vec2(aspect, 1.0);
-  color += uGlowColor * 0.5 * exp(-dot(delta, delta) * uGlowPower * 1.3);
+  color += uGlowColor * 0.5 * gain * exp(-dot(delta, delta) * uGlowPower * 1.3);
   vec2 counter = (uv - vec2(1.0 - uGlowPos.x, 1.0 - uGlowPos.y)) * vec2(aspect, 1.0);
-  color += uGlowColor * 0.12 * exp(-dot(counter, counter) * uGlowPower * 0.9);
+  color += uGlowColor * 0.12 * gain * exp(-dot(counter, counter) * uGlowPower * 0.9);
 
-  // Sparse fixed stars: texture, not motion.
-  vec2 cell = floor(gl_FragCoord.xy / 2.0);
-  float star = step(0.9986, hash(cell));
-  color += vec3(0.78, 0.93, 1.0) * star * (0.2 + 0.4 * hash(cell + 3.1));
-
-  // Vignette keeps the centre of every scene legible; grain kills banding.
+  // Vignette keeps the centre of every scene legible.
   float vig = smoothstep(1.15, 0.2, length((uv - 0.5) * vec2(aspect, 1.0)));
   color *= 0.32 + 0.68 * vig;
-  float grain = (hash(gl_FragCoord.xy + fract(uTime) * 97.0) - 0.5) * 0.016;
-  outColor = vec4(max(color + grain, 0.0), uAlpha);
+  outColor = vec4(max(color, 0.0), 1.0);
+}`;
+
+const BG_DRAW_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uTex;
+uniform vec2 uRes;
+uniform float uAlpha;
+uniform float uTime;
+out vec4 outColor;
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 color = texture(uTex, uv).rgb;
+
+  // The bake is still; the star field and grain carry the life per frame.
+  vec2 cell = floor(gl_FragCoord.xy / 2.0);
+  float star = step(0.9986, hash(cell));
+  float twinkle = 0.55 + 0.45 * sin(uTime * 1.3 + hash(cell + 7.7) * 6.283);
+  color += vec3(0.78, 0.93, 1.0) * star * (0.2 + 0.4 * hash(cell + 3.1)) * twinkle;
+  color += (hash(gl_FragCoord.xy + fract(uTime) * 97.0) - 0.5) * 0.014;
+  outColor = vec4(max(color, 0.0), uAlpha);
 }`;
 
 /* --- tooltip ------------------------------------------------------------- */
@@ -331,10 +365,15 @@ export class Stage {
     this.width = 0;
     this.height = 0;
     this.dpr = 1;
-    this.dprCap = options.dprCap || 1.75;
+    this.dprCap = Math.min(options.dprCap || 1.75, DEVICE.dprCap);
     this.points = null;
     this.lines = null;
     this.mesh = null;
+    this.bgTex = null;
+    this.bgFbo = null;
+    this.bgSize = [0, 0];
+    this.bgReady = false;
+    this.bgDirty = true;
     this.screen = null;
     this.screenW = 0;
     this.vp = new Float32Array(16);
@@ -346,6 +385,7 @@ export class Stage {
       pitch: options.pitch ?? 0.18,
       dist: options.dist ?? 3.2,
       fov: options.fov ?? 46,
+      roll: 0,
       target: options.target ?? [0, 0, 0],
     };
     this.time = 0;
@@ -366,10 +406,21 @@ export class Stage {
       });
       if (!gl) throw new Error("no webgl2");
       this.gl = gl;
+      this.canvas.addEventListener(
+        "webglcontextlost",
+        (event) => {
+          event.preventDefault();
+          this.ok = false;
+          this.canvas.dataset.webgl = "lost";
+          fallback(this.canvas);
+        },
+        { once: true }
+      );
       this.drawPoints = this.program(POINT_VS, POINT_FS, ["aPos", "aColor", "aSize", "aAlpha"]);
       this.drawLines = this.program(LINE_VS, LINE_FS, ["aPos", "aColor", "aAlpha"]);
       this.drawMesh = this.program(MESH_VS, MESH_FS, ["aPos", "aColor", "aAlpha"]);
-      this.drawBg = this.program(BG_VS, BG_FS, []);
+      this.drawBg = this.program(BG_VS, BG_BAKE_FS, []);
+      this.drawBgTex = this.program(BG_VS, BG_DRAW_FS, []);
       this.emptyVao = gl.createVertexArray();
       this.bg = optionsBg(this.options);
       const fog = this.options.fog || {};
@@ -499,6 +550,7 @@ export class Stage {
     this.canvas.width = Math.round(width * this.dpr);
     this.canvas.height = Math.round(height * this.dpr);
     this.gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    this.bgDirty = true;
     this.dirty = true;
   }
 
@@ -506,7 +558,7 @@ export class Stage {
     if (!this.ok) return;
     const gl = this.gl;
     this.resize();
-    const { yaw, pitch, dist, fov, target } = this.camera;
+    const { yaw, pitch, dist, fov, target, roll } = this.camera;
     const cosPitch = Math.cos(pitch);
     this.eye = [
       target[0] + Math.sin(yaw) * cosPitch * dist,
@@ -514,7 +566,7 @@ export class Stage {
       target[2] + Math.cos(yaw) * cosPitch * dist,
     ];
     perspective(this.proj, (fov * Math.PI) / 180, this.width / Math.max(this.height, 1), 0.05, 40);
-    lookAt(this.view, this.eye, target, [0, 1, 0]);
+    lookAt(this.view, this.eye, target, [Math.sin(roll || 0), Math.cos(roll || 0), 0]);
     multiply(this.vp, this.proj, this.view);
 
     gl.clearColor(0, 0, 0, 0);
@@ -534,18 +586,74 @@ export class Stage {
     this.projectPoints();
   }
 
-  drawBackground(t) {
+  bakeBackground() {
     const gl = this.gl;
+    const scale = this.options.bgScale || (DEVICE.low ? 0.34 : 0.5);
+    const width = Math.max(2, Math.round(this.canvas.width * scale));
+    const height = Math.max(2, Math.round(this.canvas.height * scale));
+    if (!this.bgTex) this.bgTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.bgTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (this.bgSize[0] !== width || this.bgSize[1] !== height) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      this.bgSize = [width, height];
+    }
+    if (!this.bgFbo) this.bgFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.bgFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.bgTex, 0);
+    const complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+
     const draw = this.drawBg;
     draw.use();
     gl.bindVertexArray(this.emptyVao);
-    gl.uniform2f(draw.uniform("uRes"), this.width, this.height);
+    gl.uniform2f(draw.uniform("uRes"), width, height);
     gl.uniform3fv(draw.uniform("uTop"), this.bg.top);
     gl.uniform3fv(draw.uniform("uBottom"), this.bg.bottom);
     gl.uniform3fv(draw.uniform("uGlowColor"), this.bg.glow);
     gl.uniform2fv(draw.uniform("uGlowPos"), this.bg.glowPos);
     gl.uniform1f(draw.uniform("uGlowPower"), this.bg.glowPower);
-    gl.uniform1f(draw.uniform("uAlpha"), this.bg.alpha);
+    gl.uniform1f(draw.uniform("uTime"), this.time);
+    if (complete) {
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+      this.bgReady = true;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bgDirty = false;
+  }
+
+  drawBackground(t) {
+    const gl = this.gl;
+    if (this.bgDirty) this.bakeBackground();
+    gl.bindVertexArray(this.emptyVao);
+    if (this.bgReady) {
+      const draw = this.drawBgTex;
+      draw.use();
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.bgTex);
+      gl.uniform1i(draw.uniform("uTex"), 0);
+      gl.uniform2f(draw.uniform("uRes"), this.canvas.width, this.canvas.height);
+      gl.uniform1f(draw.uniform("uAlpha"), this.bg.alpha);
+      gl.uniform1f(draw.uniform("uTime"), t);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return;
+    }
+    // No render target: keep the procedural background as a graceful fallback.
+    const draw = this.drawBg;
+    draw.use();
+    gl.uniform2f(draw.uniform("uRes"), this.canvas.width, this.canvas.height);
+    gl.uniform3fv(draw.uniform("uTop"), this.bg.top);
+    gl.uniform3fv(draw.uniform("uBottom"), this.bg.bottom);
+    gl.uniform3fv(draw.uniform("uGlowColor"), this.bg.glow);
+    gl.uniform2fv(draw.uniform("uGlowPos"), this.bg.glowPos);
+    gl.uniform1f(draw.uniform("uGlowPower"), this.bg.glowPower);
     gl.uniform1f(draw.uniform("uTime"), t);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -706,11 +814,13 @@ export class Stage {
     this.resizeObserver?.disconnect();
     if (!this.ok) return;
     const gl = this.gl;
-    for (const draw of [this.drawPoints, this.drawLines, this.drawMesh, this.drawBg]) {
+    for (const draw of [this.drawPoints, this.drawLines, this.drawMesh, this.drawBg, this.drawBgTex]) {
       draw.buffers.forEach((entry) => gl.deleteBuffer(entry.buffer));
       gl.deleteVertexArray(draw.vao);
       gl.deleteProgram(draw.program);
     }
+    if (this.bgTex) gl.deleteTexture(this.bgTex);
+    if (this.bgFbo) gl.deleteFramebuffer(this.bgFbo);
     gl.deleteVertexArray(this.emptyVao);
     gl.getExtension("WEBGL_lose_context")?.loseContext();
     this.ok = false;
@@ -839,10 +949,10 @@ const heroScene = (canvas) => {
 
   const wide = window.innerWidth > 760;
   const arms = 3;
-  const armCount = wide ? 1180 : 520;
-  const clumpCount = wide ? 46 : 20;
-  const coreCount = wide ? 200 : 90;
-  const dustCount = wide ? 260 : 110;
+  const armCount = Math.round((wide ? 1180 : 520) * DEVICE.detail);
+  const clumpCount = Math.round((wide ? 46 : 20) * DEVICE.detail);
+  const coreCount = Math.round((wide ? 200 : 90) * DEVICE.detail);
+  const dustCount = Math.round((wide ? 260 : 110) * DEVICE.detail);
   const count = armCount + clumpCount + coreCount + dustCount;
   const pos = new Float32Array(count * 3);
   const col = new Float32Array(count * 3);
@@ -941,6 +1051,42 @@ const heroScene = (canvas) => {
     ringCol.push(...COLORS.cyan, ...COLORS.cyan);
     ringAlpha.push(0.36, 0.36);
   }
+  // Filaments trace the same arms as the stars, so the spiral reads as gas
+  // and not only as scattered points.
+  for (let arm = 0; arm < arms; arm += 1) {
+    const steps = 64;
+    for (let i = 0; i < steps; i += 1) {
+      const t0 = 0.06 + (i / steps) * 0.94;
+      const t1 = 0.06 + ((i + 1) / steps) * 0.94;
+      const at = (t) => {
+        const radius = (0.28 + t * 2.05) * SCALE;
+        const angle = (arm / arms) * TAU + t * 3.3;
+        return [Math.cos(angle) * radius, Math.sin(angle * 2) * 0.025, Math.sin(angle) * radius];
+      };
+      ring.push(...at(t0), ...at(t1));
+      const tone = t0 < 0.5 ? COLORS.teal : t0 < 0.82 ? COLORS.cyan : COLORS.violet;
+      ringCol.push(...tone, ...tone);
+      ringAlpha.push(0.05, 0.05);
+    }
+  }
+  // Anamorphic core flare: a wide, soft horizontal streak and a shorter
+  // vertical one. It gives the brightest point a light signature.
+  for (let i = 0; i < 24; i += 1) {
+    const x0 = -1.35 + (i / 24) * 2.7;
+    const x1 = -1.35 + ((i + 1) / 24) * 2.7;
+    const strength = 0.03 + (1 - Math.abs((x0 + x1) / 2 / 1.35)) * 0.16;
+    ring.push(x0, 0, 0, x1, 0, 0);
+    ringCol.push(...COLORS.white, ...COLORS.white);
+    ringAlpha.push(strength, strength);
+  }
+  for (let i = 0; i < 16; i += 1) {
+    const y0 = -0.55 + (i / 16) * 1.1;
+    const y1 = -0.55 + ((i + 1) / 16) * 1.1;
+    const strength = 0.02 + (1 - Math.abs((y0 + y1) / 2 / 0.55)) * 0.1;
+    ring.push(0, y0, 0, 0, y1, 0);
+    ringCol.push(...COLORS.cyan, ...COLORS.cyan);
+    ringAlpha.push(strength, strength);
+  }
   stage.setLines({
     positions: new Float32Array(ring),
     colors: new Float32Array(ringCol),
@@ -992,6 +1138,27 @@ const journeyScene = (canvas) => {
   const data = splitPoints(1.7);
   if (!data.train.length) return;
 
+  // The four chapters are camera keys, smoothly interpolated below.
+  const KEYS = [
+    { at: 0, yaw: -1.05, pitch: 0.36, dist: 5.2, target: [0, 0.06, 0] },
+    { at: 0.34, yaw: -0.12, pitch: 0.1, dist: 2.95, target: [0, 0.02, 0] },
+    { at: 0.68, yaw: 0.5, pitch: 0.06, dist: 2.5, target: [0, 0.02, 0] },
+    { at: 1, yaw: 0.92, pitch: 0.58, dist: 4.5, target: [0, 0.1, 0] },
+  ];
+  const eyeAt = ({ yaw, pitch, dist, target }) => [
+    target[0] + Math.sin(yaw) * Math.cos(pitch) * dist,
+    target[1] + Math.sin(pitch) * dist,
+    target[2] + Math.cos(yaw) * Math.cos(pitch) * dist,
+  ];
+
+  // Chapter fog: cold void, teal inspection, violet close-up. The far cloud
+  // recedes into the colour of the chapter we are in.
+  const FOG = [
+    [0.012, 0.022, 0.034],
+    [0.008, 0.03, 0.034],
+    [0.022, 0.014, 0.042],
+  ];
+
   const TRAIN_TONE = [0.26, 0.55, 1];
   const TEST_TONE = [1, 0.62, 0.16];
   const DUP_TONE = [1, 0.28, 0.36];
@@ -1011,7 +1178,7 @@ const journeyScene = (canvas) => {
   // with a short trail, then dust.
   const TRAIL = 3;
   const slot = 1 + TRAIL;
-  const dustCount = window.innerWidth < 760 ? 80 : 170;
+  const dustCount = Math.round((window.innerWidth < 760 ? 80 : 170) * DEVICE.detail);
   const packetBase = count * 2;
   const dustStart = packetBase + links.length * slot;
   const total = dustStart + dustCount;
@@ -1089,6 +1256,40 @@ const journeyScene = (canvas) => {
       0.4
     );
   }
+  // Two portal gates sit exactly where the camera passes between chapters, so
+  // the transition is a crossing instead of a cut. Each ring is tuned to face
+  // the subject and is crossed at its own key.
+  const gates = [1, 2].map((index) => {
+    const key = KEYS[index];
+    const center = eyeAt(key);
+    const target = key.target;
+    const n = [target[0] - center[0], target[1] - center[1], target[2] - center[2]];
+    const len = Math.hypot(...n) || 1;
+    n[0] /= len;
+    n[1] /= len;
+    n[2] /= len;
+    const u = [n[2], 0, -n[0]];
+    const ulen = Math.hypot(...u) || 1;
+    u[0] /= ulen;
+    u[2] /= ulen;
+    const v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+    return { center, n, u, v, radius: index === 1 ? 0.9 : 1.05 };
+  });
+  for (const gate of gates) {
+    const { center, u, v, radius } = gate;
+    for (let i = 0; i < 56; i += 1) {
+      const a = (i / 56) * TAU;
+      const b = ((i + 1) / 56) * TAU;
+      const at = (angle) => [
+        center[0] + (Math.cos(angle) * u[0] + Math.sin(angle) * v[0]) * radius,
+        center[1] + (Math.cos(angle) * u[1] + Math.sin(angle) * v[1]) * radius,
+        center[2] + (Math.cos(angle) * u[2] + Math.sin(angle) * v[2]) * radius,
+      ];
+      const bright = i % 7 === 0 ? 0.34 : 0.11;
+      segment(at(a), at(b), i % 7 === 0 ? COLORS.cyan : COLORS.steel, bright, bright);
+    }
+  }
+
   const lineLive = new Float32Array(linePos);
   const alphaLive = new Float32Array(lineAlpha);
   stage.setLines({
@@ -1154,7 +1355,7 @@ const journeyScene = (canvas) => {
       const isDup = kind[i] === 2;
       const color = kind[i] === 0 ? TRAIN_TONE : isDup ? DUP_TONE : TEST_TONE;
       mergedCol.set(color, i * 3);
-      mergedSize[i] = isDup ? 0.035 * (1 + focus * 0.6) : kind[i] === 0 ? 0.024 : 0.028;
+      mergedSize[i] = isDup ? 0.032 * (1 + focus * 0.5) : kind[i] === 0 ? 0.024 : 0.028;
       const dim = isDup ? 1 : mix(1, 0.14, focus);
       mergedAlpha[i] = (isDup ? 1 : kind[i] === 0 ? 0.72 : 0.9) * dim;
       const mirror = count + i;
@@ -1258,23 +1459,46 @@ const journeyScene = (canvas) => {
   };
 
   const cameraAt = (p) => {
-    const keys = [
-      { at: 0, yaw: -1.05, pitch: 0.36, dist: 5.2, target: [0, 0.06, 0] },
-      { at: 0.34, yaw: -0.12, pitch: 0.1, dist: 2.9, target: [0, 0.02, 0] },
-      { at: 0.68, yaw: 0.5, pitch: 0.06, dist: 2.5, target: [0, 0.02, 0] },
-      { at: 1, yaw: 0.92, pitch: 0.58, dist: 4.5, target: [0, 0.1, 0] },
-    ];
     let i = 0;
-    while (i < keys.length - 2 && p > keys[i + 1].at) i += 1;
-    const a = keys[i];
-    const b = keys[i + 1];
-    const q = smooth(0, 1, (p - a.at) / Math.max(0.0001, b.at - a.at));
+    while (i < KEYS.length - 2 && p > KEYS[i + 1].at) i += 1;
+    const a = KEYS[i];
+    const b = KEYS[i + 1];
+    const p0 = KEYS[Math.max(0, i - 1)];
+    const p3 = KEYS[Math.min(KEYS.length - 1, i + 2)];
+    const t = clamp((p - a.at) / Math.max(0.0001, b.at - a.at), 0, 1);
+    // Catmull-Rom keeps velocity continuous across keys, so the camera never
+    // stops and restarts at a chapter boundary.
+    const cr = (v0, v1, v2, v3) =>
+      0.5 *
+      (2 * v1 +
+        (-v0 + v2) * t +
+        (2 * v0 - 5 * v1 + 4 * v2 - v3) * t * t +
+        (-v0 + 3 * v1 - 3 * v2 + v3) * t * t * t);
     return {
-      yaw: mix(a.yaw, b.yaw, q),
-      pitch: mix(a.pitch, b.pitch, q),
-      dist: mix(a.dist, b.dist, q),
-      target: [mix(a.target[0], b.target[0], q), mix(a.target[1], b.target[1], q), mix(a.target[2], b.target[2], q)],
+      yaw: cr(p0.yaw, a.yaw, b.yaw, p3.yaw),
+      pitch: clamp(cr(p0.pitch, a.pitch, b.pitch, p3.pitch), 0.02, 0.9),
+      dist: clamp(cr(p0.dist, a.dist, b.dist, p3.dist), 1.9, 7),
+      // Banking follows the turn: a few degrees into each swing.
+      roll: clamp((cameraAtYaw(p - 0.02) - cameraAtYaw(p + 0.02)) * 1.1, -0.09, 0.09),
+      target: [0, 1, 2].map((k) => cr(p0.target[k], a.target[k], b.target[k], p3.target[k])),
     };
+  };
+  // Yaw only, for the banking derivative.
+  const cameraAtYaw = (p) => {
+    let i = 0;
+    while (i < KEYS.length - 2 && p > KEYS[i + 1].at) i += 1;
+    const a = KEYS[i];
+    const b = KEYS[i + 1];
+    const p0 = KEYS[Math.max(0, i - 1)];
+    const p3 = KEYS[Math.min(KEYS.length - 1, i + 2)];
+    const t = clamp((p - a.at) / Math.max(0.0001, b.at - a.at), 0, 1);
+    return (
+      0.5 *
+      (2 * a.yaw +
+        (-p0.yaw + b.yaw) * t +
+        (2 * p0.yaw - 5 * a.yaw + 4 * b.yaw - p3.yaw) * t * t +
+        (-p0.yaw + 3 * a.yaw - 3 * b.yaw + p3.yaw) * t * t * t)
+    );
   };
 
   let px = 0;
@@ -1308,6 +1532,11 @@ const journeyScene = (canvas) => {
     camera.yaw += px * 0.05 + Math.sin(t * 0.07) * 0.015;
     camera.pitch = clamp(camera.pitch - py * 0.03, 0.02, 0.9);
     stage.setCamera(camera);
+    const fogT = p < 0.5 ? p / 0.5 : (p - 0.5) / 0.5;
+    const from = FOG[p < 0.5 ? 0 : 1];
+    const to = FOG[p < 0.5 ? 1 : 2];
+    const e = smooth(0, 1, fogT);
+    for (let i = 0; i < 3; i += 1) stage.fog.color[i] = mix(from[i], to[i], e);
     stage.render(t);
 
     const chapter = p < 0.34 ? 0 : p < 0.68 ? 1 : 2;
@@ -1334,6 +1563,15 @@ const detectionScene = (canvas) => {
     dprCap: 1.5,
   });
   if (!stage.ok) return;
+  // Each mechanism has its own colour so the six clusters read at a glance.
+  const TONES = {
+    data: COLORS.teal,
+    splits: COLORS.cyan,
+    pipeline: COLORS.violet,
+    tuning: COLORS.amber,
+    time: COLORS.blue,
+    repro: COLORS.green,
+  };
   const categories = [
     { id: "data", label: "Dataset statistics", count: 3 },
     { id: "splits", label: "Split integrity", count: 3 },
@@ -1345,8 +1583,8 @@ const detectionScene = (canvas) => {
   const nodes = [];
   categories.forEach((category, index) => {
     const angle = (index / categories.length) * TAU - Math.PI / 2;
-    const hub = [Math.cos(angle) * 1.62, Math.sin(angle) * 0.5, Math.sin(index * 1.7) * 0.22];
-    nodes.push({ ...category, hub, angle, active: 0, target: 0 });
+    const hub = [Math.cos(angle) * 1.62, Math.sin(angle) * 0.6, Math.sin(index * 1.7) * 0.26];
+    nodes.push({ ...category, tone: TONES[category.id], hub, angle, active: 0, target: 0 });
   });
   const core = [0, 0, 0];
 
@@ -1362,7 +1600,7 @@ const detectionScene = (canvas) => {
   const alpha = new Float32Array(pointCount);
   pos.set(core, 0);
   col.set(COLORS.white, 0);
-  size[0] = 0.18;
+  size[0] = 0.3;
   alpha[0] = 1;
 
   let cursor = 1;
@@ -1371,8 +1609,8 @@ const detectionScene = (canvas) => {
   for (const node of nodes) {
     hubIndex.set(node.id, cursor);
     pos.set(node.hub, cursor * 3);
-    col.set(COLORS.teal, cursor * 3);
-    size[cursor] = 0.1;
+    col.set(node.tone, cursor * 3);
+    size[cursor] = 0.2;
     alpha[cursor] = 1;
     cursor += 1;
     const leaves = [];
@@ -1383,8 +1621,8 @@ const detectionScene = (canvas) => {
       pos[cursor * 3] = node.hub[0] + Math.cos(theta) * spread;
       pos[cursor * 3 + 1] = node.hub[1] + Math.sin(theta) * spread * 0.62;
       pos[cursor * 3 + 2] = node.hub[2] + Math.sin(theta * 1.7) * 0.24;
-      col.set(COLORS.cyan, cursor * 3);
-      size[cursor] = 0.07;
+      col.set(node.tone, cursor * 3);
+      size[cursor] = 0.13;
       alpha[cursor] = 0.9;
       cursor += 1;
     }
@@ -1398,7 +1636,7 @@ const detectionScene = (canvas) => {
       pos[cursor * 3 + 1] = node.hub[1] + Math.sin(theta) * radius * 0.55;
       pos[cursor * 3 + 2] = node.hub[2] + Math.sin(theta * 1.3) * 0.26;
       col.set(COLORS.steel, cursor * 3);
-      size[cursor] = 0.036;
+      size[cursor] = 0.07;
       alpha[cursor] = 0.4;
       cursor += 1;
     }
@@ -1415,9 +1653,9 @@ const detectionScene = (canvas) => {
   // A soft halo makes each hub legible before any interaction.
   for (const node of nodes) {
     pos.set(node.hub, cursor * 3);
-    col.set(COLORS.teal, cursor * 3);
-    size[cursor] = 0.42;
-    alpha[cursor] = 0.08;
+    col.set(node.tone, cursor * 3);
+    size[cursor] = 0.9;
+    alpha[cursor] = 0.16;
     cursor += 1;
   }
   stage.setPoints({ positions: pos, colors: col, sizes: size, alphas: alpha, drift: 0.008 });
@@ -1443,9 +1681,14 @@ const detectionScene = (canvas) => {
   stage.setMesh({ positions: corePos, colors: coreCol, alphas: coreAlpha });
 
   const linePairs = [];
+  const lineTones = [];
   for (const node of nodes) {
     linePairs.push([hubIndex.get(node.id), 0]);
-    for (const leaf of leafIndex.get(node.id)) linePairs.push([hubIndex.get(node.id), leaf]);
+    lineTones.push(node.tone);
+    for (const leaf of leafIndex.get(node.id)) {
+      linePairs.push([hubIndex.get(node.id), leaf]);
+      lineTones.push(node.tone);
+    }
   }
   const ORBIT = 96;
   const lpos = new Float32Array((linePairs.length + ORBIT) * 6);
@@ -1453,9 +1696,9 @@ const detectionScene = (canvas) => {
   const lalpha = new Float32Array((linePairs.length + ORBIT) * 2);
   linePairs.forEach(([a, b], i) => {
     lpos.set([pos[a * 3], pos[a * 3 + 1], pos[a * 3 + 2], pos[b * 3], pos[b * 3 + 1], pos[b * 3 + 2]], i * 6);
-    lcol.set([...COLORS.teal, ...COLORS.teal], i * 6);
-    lalpha[i * 2] = a === 0 || b === 0 ? 0.2 : 0.4;
-    lalpha[i * 2 + 1] = a === 0 || b === 0 ? 0.7 : 0.1;
+    lcol.set([...lineTones[i], ...lineTones[i]], i * 6);
+    lalpha[i * 2] = a === 0 || b === 0 ? 0.45 : 0.6;
+    lalpha[i * 2 + 1] = a === 0 || b === 0 ? 0.9 : 0.18;
   });
   // Two tilted instrument orbits around the core add measured depth.
   for (let i = 0; i < ORBIT; i += 1) {
@@ -1485,21 +1728,39 @@ const detectionScene = (canvas) => {
     return label;
   });
 
-  const setEmphasis = (id) => {
+  // Hover previews a mechanism; a filter chip selects one and keeps it lit
+  // until another is chosen, so the scene never contradicts the DOM filter.
+  let hovered = null;
+  let selected = null;
+  const applyEmphasis = () => {
+    const id = hovered || selected;
     for (const node of nodes) node.target = id === node.id ? 1 : 0;
     if (REDUCED.matches) stage.invalidate();
   };
 
   document.querySelectorAll("[data-detect-grid] [data-category]").forEach((card) => {
-    card.addEventListener("pointerenter", () => setEmphasis(card.dataset.category));
-    card.addEventListener("pointerleave", () => {
-      if (!card.matches(":focus-within")) setEmphasis(null);
+    card.addEventListener("pointerenter", () => {
+      hovered = card.dataset.category;
+      applyEmphasis();
     });
-    card.addEventListener("focusin", () => setEmphasis(card.dataset.category));
-    card.addEventListener("focusout", () => setEmphasis(null));
+    card.addEventListener("pointerleave", () => {
+      hovered = null;
+      applyEmphasis();
+    });
+    card.addEventListener("focusin", () => {
+      hovered = card.dataset.category;
+      applyEmphasis();
+    });
+    card.addEventListener("focusout", () => {
+      hovered = null;
+      applyEmphasis();
+    });
   });
   document.querySelectorAll("[data-filter]").forEach((chip) => {
-    chip.addEventListener("click", () => setEmphasis(chip.dataset.filter === "all" ? null : chip.dataset.filter));
+    chip.addEventListener("click", () => {
+      selected = chip.dataset.filter === "all" ? null : chip.dataset.filter;
+      applyEmphasis();
+    });
   });
 
   // Dust must not shadow a hub, so hit-test the six hubs directly.
@@ -1537,7 +1798,6 @@ const detectionScene = (canvas) => {
     const node = nearestHub(event);
     if (!node) return;
     document.querySelector(`[data-filter="${node.id}"]`)?.click();
-    setEmphasis(node.id);
   });
 
   stage.register((t) => {
@@ -1547,9 +1807,12 @@ const detectionScene = (canvas) => {
       if (Math.abs(next - node.active) > 0.001) dirty = true;
       node.active = next;
       const index = hubIndex.get(node.id);
-      size[index] = 0.06 + node.active * 0.04;
+      size[index] = 0.06 + node.active * 0.055;
       alpha[index] = 0.8 + node.active * 0.2;
-      col.set(node.active > 0.4 ? COLORS.cyan : COLORS.teal, index * 3);
+      const glow = node.active * 0.4;
+      col[index * 3] = mix(node.tone[0], 1, glow);
+      col[index * 3 + 1] = mix(node.tone[1], 1, glow);
+      col[index * 3 + 2] = mix(node.tone[2], 1, glow);
       for (const leaf of leafIndex.get(node.id)) alpha[leaf] = 0.5 + node.active * 0.5;
 
       const phase = (t * 0.32 + i * 0.17) % 1;
@@ -1574,13 +1837,16 @@ const detectionScene = (canvas) => {
         label.style.opacity = "0";
         return;
       }
+      // Keep labels inside the panel even at the outermost hubs.
+      const x = clamp(at.x, 78, canvas.clientWidth - 78);
+      const y = clamp(at.y, 18, canvas.clientHeight - 18);
       label.style.opacity = node.active > 0.4 ? "1" : "0.72";
-      label.style.transform = `translate3d(${at.x}px, ${at.y}px, 0) translate(-50%, -50%)`;
+      label.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
     });
   });
   stage.setCamera({ yaw: -0.12 });
   stage.render(0);
-  setEmphasis(null);
+  applyEmphasis();
 };
 
 /* --- scene: benchmark columns ------------------------------------------- */
@@ -1618,6 +1884,7 @@ const benchmarkScene = (canvas) => {
     const x = start + index * step;
     const height = (column.value / max) * 1.7;
     const tone = column.tone === "leaky" ? COLORS.red : column.tone === "clean" ? COLORS.teal : COLORS.violet;
+    const first = points.length / 3;
     const rows = Math.max(4, Math.round(height * 34));
     for (let i = 0; i < rows; i += 1) {
       points.push(x, 0.02 + (i / Math.max(1, rows - 1)) * height, 0);
@@ -1629,14 +1896,18 @@ const benchmarkScene = (canvas) => {
     colors.push(...tone);
     sizes.push(0.15);
     alphas.push(1);
-    centers.push({ x, height, column });
+    centers.push({ x, height, column, first, last: points.length / 3 });
   });
   const pos = new Float32Array(points);
+  const baseSizes = new Float32Array(sizes);
+  const baseAlphas = new Float32Array(alphas);
+  const hoverSizes = new Float32Array(sizes);
+  const hoverAlphas = new Float32Array(alphas);
   stage.setPoints({
     positions: pos,
     colors: new Float32Array(colors),
-    sizes: new Float32Array(sizes),
-    alphas: new Float32Array(alphas),
+    sizes: baseSizes,
+    alphas: baseAlphas,
     drift: 0.004,
   });
   stage.trackPoints(pos);
@@ -1737,6 +2008,14 @@ const benchmarkScene = (canvas) => {
     canvas.parentElement.append(label);
     return label;
   });
+  // Y-axis ticks make the guide lines readable as counts.
+  const ticks = [20, 40, 60].map((mark) => {
+    const label = document.createElement("span");
+    label.className = "bench-tick";
+    label.textContent = String(mark);
+    canvas.parentElement.append(label);
+    return { mark, label };
+  });
 
   let hovered = -1;
   canvas.addEventListener("pointermove", (event) => {
@@ -1767,17 +2046,40 @@ const benchmarkScene = (canvas) => {
     hovered = -1;
   });
 
+  let lastHover = -2;
   stage.register((t) => {
     stage.setCamera({ yaw: 0.16 + Math.sin(t * 0.06) * 0.1, pitch: 0.22 + Math.sin(t * 0.045) * 0.02 });
+    if (hovered !== lastHover) {
+      lastHover = hovered;
+      hoverSizes.set(baseSizes);
+      hoverAlphas.set(baseAlphas);
+      if (hovered >= 0) {
+        centers.forEach((center, i) => {
+          if (i === hovered) return;
+          for (let p = center.first; p < center.last; p += 1) {
+            hoverSizes[p] *= 0.72;
+            hoverAlphas[p] *= 0.4;
+          }
+        });
+      }
+      stage.update(stage.points, "aSize", hoverSizes);
+      stage.update(stage.points, "aAlpha", hoverAlphas);
+    }
     stage.render(t);
     centers.forEach((center, i) => {
       const at = stage.project(center.x, center.height + 0.14, 0);
-      labels[i].style.opacity = at ? "0.9" : "0";
+      const lit = hovered === -1 || hovered === i;
+      labels[i].style.opacity = at ? (lit ? "0.95" : "0.4") : "0";
       if (at) labels[i].style.transform = `translate3d(${at.x}px, ${at.y}px, 0) translate(-50%, -50%)`;
       const base = stage.project(center.x, -0.06, 0.55);
-      names[i].style.opacity = base ? "0.7" : "0";
+      names[i].style.opacity = base ? (lit ? "0.8" : "0.35") : "0";
       if (base) names[i].style.transform = `translate3d(${base.x}px, ${base.y}px, 0) translate(-50%, -50%)`;
     });
+    for (const tick of ticks) {
+      const at = stage.project(-2.66, (tick.mark / max) * 1.7, -1.2);
+      tick.label.style.opacity = at ? "0.8" : "0";
+      if (at) tick.label.style.transform = `translate3d(${at.x}px, ${at.y}px, 0) translate(-100%, -50%)`;
+    }
   });
 };
 
@@ -1828,8 +2130,8 @@ const demoScene = (canvas) => {
         index,
         x,
         y,
-        lx: Math.cos(angle) * 1.42 * wide,
-        ly: Math.sin(angle) * 0.78 + lift,
+        lx: Math.cos(angle) * 1.28 * wide,
+        ly: Math.sin(angle) * 0.7 + lift,
         lz: Math.sin(itemIndex * 1.3 + groupIndex) * 0.2,
         labelShift,
       });
@@ -1838,7 +2140,7 @@ const demoScene = (canvas) => {
   });
   const count = nodes.length;
   // Ambient dust fills the map with the rest of the universe; it is decoration, not fixtures.
-  const dustCount = window.innerWidth < 760 ? 70 : 130;
+  const dustCount = Math.round((window.innerWidth < 760 ? 70 : 130) * DEVICE.detail);
   for (let i = 0; i < dustCount; i += 1) {
     const angle = fraction() * TAU;
     const radius = 1.05 + fraction() * 0.75;
@@ -1939,24 +2241,44 @@ const demoScene = (canvas) => {
   const hudMeta = hud?.querySelector("[data-hud-meta]");
   let hudFor = "";
 
+  // Clicking the lit node again (or Escape) pulls the camera back to the whole
+  // map without changing which fixture the page is showing.
+  let overview = false;
+  let hoverIndex = -1;
+
   const select = (node) => {
     document.querySelector(`[data-fixture="${node.fixture.id}"] button`)?.click();
   };
 
   canvas.addEventListener("click", (event) => {
     const hit = stage.pick(event.clientX, event.clientY, 30);
-    if (hit >= 0 && hit < count) select(nodes[hit]);
+    if (hit < 0 || hit >= count) return;
+    if (nodes[hit].fixture.id === activeFixture() && !overview) {
+      overview = true;
+    } else {
+      overview = false;
+      select(nodes[hit]);
+    }
+    stage.invalidate();
+  });
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !overview) {
+      overview = true;
+      stage.invalidate();
+    }
   });
   canvas.addEventListener("pointermove", (event) => {
     const hit = stage.pick(event.clientX, event.clientY, 30);
-    if (hit >= 0 && hit < count) {
-      const node = nodes[hit];
+    hoverIndex = hit >= 0 && hit < count ? hit : -1;
+    if (hoverIndex >= 0) {
+      const node = nodes[hoverIndex];
       const high = node.fixture.findings.filter((finding) => finding.severity === "high").length;
       const summary = node.fixture.clean
         ? "clean fixture"
         : `${node.fixture.findings.length} finding${node.fixture.findings.length === 1 ? "" : "s"}${high ? ` · ${high} high` : ""}`;
+      const prompt = node.fixture.id === activeFixture() && !overview ? "click to widen the view" : "click to open";
       showTip(
-        `<strong>${node.fixture.name}</strong><span>${summary} · trust ${node.fixture.trustScore ?? "—"}/100 · click to open</span>`,
+        `<strong>${node.fixture.name}</strong><span>${summary} · trust ${node.fixture.trustScore ?? "—"}/100 · ${prompt}</span>`,
         event.clientX,
         event.clientY
       );
@@ -1966,18 +2288,26 @@ const demoScene = (canvas) => {
       canvas.style.cursor = "";
     }
   });
-  canvas.addEventListener("pointerleave", hideTip);
+  canvas.addEventListener("pointerleave", () => {
+    hoverIndex = -1;
+    hideTip();
+  });
 
   const activeFixture = () => root?.dataset.activeFixture || "";
   // Selection changes must repaint even with reduced motion.
-  root?.addEventListener("click", () => stage.invalidate());
+  root?.addEventListener("click", (event) => {
+    if (event.target instanceof HTMLCanvasElement) return;
+    overview = false;
+    stage.invalidate();
+  });
   let camX = 0;
   let camY = 0;
   let camZ = 0;
   let camDist = 3.6;
   stage.register((t) => {
     const active = activeFixture();
-    const focusNode = nodes.find((node) => node.fixture.id === active) || null;
+    const activeNode = nodes.find((node) => node.fixture.id === active) || null;
+    const focusNode = overview ? null : activeNode;
     const targetX = focusNode ? focusNode.x : 0;
     const targetY = focusNode ? focusNode.y : 0;
     const targetZ = focusNode ? focusNode.lz : 0;
@@ -1988,21 +2318,22 @@ const demoScene = (canvas) => {
 
     if (hud && active !== hudFor) {
       hudFor = active;
-      if (focusNode) {
+      if (activeNode) {
         const counts = { high: 0, medium: 0, low: 0 };
-        for (const finding of focusNode.fixture.findings || []) counts[finding.severity] += 1;
+        for (const finding of activeNode.fixture.findings || []) counts[finding.severity] += 1;
         const total = counts.high + counts.medium + counts.low;
-        hudName.textContent = focusNode.fixture.name;
+        hudName.textContent = activeNode.fixture.name;
         hudMeta.textContent = total
-          ? `trust ${focusNode.fixture.trustScore ?? "—"}/100 · ${total} finding${total === 1 ? "" : "s"} (${counts.high} high · ${counts.medium} medium)`
-          : `trust ${focusNode.fixture.trustScore ?? "—"}/100 · clean fixture`;
+          ? `trust ${activeNode.fixture.trustScore ?? "—"}/100 · ${total} finding${total === 1 ? "" : "s"} (${counts.high} high · ${counts.medium} medium)`
+          : `trust ${activeNode.fixture.trustScore ?? "—"}/100 · clean fixture`;
       }
     }
 
     nodes.forEach((node, i) => {
       const on = node.fixture.id === active;
-      liveSize[i] = baseSize[i] * (on ? 1.6 : 1);
-      liveAlpha[i] = active ? (on ? 1 : baseAlpha[i] * 0.38) : baseAlpha[i];
+      const hover = i === hoverIndex;
+      liveSize[i] = baseSize[i] * (on ? 1.6 : hover ? 1.3 : 1);
+      liveAlpha[i] = active && !overview ? (on ? 1 : baseAlpha[i] * 0.38) : baseAlpha[i];
     });
     for (let i = count; i < count + dustCount; i += 1) liveAlpha[i] = baseAlpha[i] * (active ? 0.3 : 1);
     for (const sat of satellites) {
@@ -2061,11 +2392,21 @@ const demoScene = (canvas) => {
     nodes.forEach((node, i) => {
       const label = labels[i];
       const at = stage.project(node.lx, node.ly, node.lz);
-      const visible = Boolean(at);
-      label.style.transform = `translate3d(${at ? at.x : 0}px, ${at ? at.y + node.labelShift : 0}px, 0)`;
-      label.style.opacity = active && node.fixture.id !== active ? "0.45" : "1";
-      label.classList.toggle("is-on", visible);
-      label.classList.toggle("is-active", node.fixture.id === active);
+      const inside = Boolean(at) && at.x > 24 && at.x < canvas.clientWidth - 24 && at.y > 14 && at.y < canvas.clientHeight - 14;
+      const isActive = node.fixture.id === active;
+      // Off-panel labels disappear rather than drifting under the border; the
+      // selected label clamps so its name is always readable.
+      if (!inside && !isActive) {
+        label.classList.remove("is-on");
+        label.style.opacity = "0";
+        return;
+      }
+      const x = clamp(at.x, 70, canvas.clientWidth - 70);
+      const y = clamp(at.y + node.labelShift, 16, canvas.clientHeight - 16);
+      label.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+      label.style.opacity = active && !overview && !isActive ? "0.45" : "1";
+      label.classList.add("is-on");
+      label.classList.toggle("is-active", isActive);
     });
   });
 };
@@ -2081,7 +2422,7 @@ const docsScene = (canvas) => {
     dprCap: 1.2,
   });
   if (!stage.ok) return;
-  const count = window.innerWidth < 760 ? 120 : 260;
+  const count = Math.round((window.innerWidth < 760 ? 120 : 260) * DEVICE.detail);
   const pos = new Float32Array((count + 1) * 3);
   const col = new Float32Array((count + 1) * 3);
   const size = new Float32Array(count + 1);
@@ -2207,7 +2548,7 @@ const liveScene = (canvas) => {
   }
   stage.setMesh({ positions: discPos, colors: discCol, alphas: discAlpha });
 
-  const dotCount = 220;
+  const dotCount = Math.round(220 * DEVICE.detail);
   const pos = new Float32Array(dotCount * 3);
   const col = new Float32Array(dotCount * 3);
   const size = new Float32Array(dotCount);
