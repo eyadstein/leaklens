@@ -25,15 +25,39 @@
   z-index: -1;
   width: 100%;
   height: 100%;
-  opacity: 0.72;
+  opacity: 0.95;
   pointer-events: none;
   mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
   -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 62%, transparent 100%);
 }
 
+/* A reading scrim keeps the copy legible while the galaxy stays visible. */
+.hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(6, 10, 16, 0.82) 0%, rgba(6, 10, 16, 0.58) 40%, transparent 66%);
+}
+
 .hero-grid {
   position: relative;
   z-index: 1;
+}
+
+/* The recorded-audit card is a pane of glass inside the scene, not a solid box. */
+.audit-card {
+  background:
+    linear-gradient(155deg, rgba(94, 234, 212, 0.1), transparent 42%),
+    linear-gradient(180deg, rgba(13, 24, 37, 0.6), rgba(6, 12, 20, 0.74));
+  border-color: rgba(94, 234, 212, 0.22);
+  box-shadow:
+    0 32px 90px rgba(0, 0, 0, 0.5),
+    0 0 48px rgba(34, 211, 238, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(18px) saturate(145%);
+  -webkit-backdrop-filter: blur(18px) saturate(145%);
 }
 
 /* Scroll journey ---------------------------------------------------------- */
@@ -258,7 +282,7 @@
 /* Demo constellation ------------------------------------------------------ */
 .constellation {
   position: relative;
-  height: 300px;
+  height: 340px;
   margin-top: 28px;
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-lg);
@@ -281,7 +305,7 @@
   top: 0;
   transform: translate(-50%, -50%);
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.68rem;
   color: var(--muted);
   white-space: nowrap;
   pointer-events: none;
@@ -290,12 +314,52 @@
 }
 
 .constellation-label.is-on {
-  opacity: 0.82;
+  opacity: 0.9;
 }
 
 .constellation-label.is-active {
   opacity: 1;
   color: var(--accent);
+}
+
+/* Selecting a fixture rewrites this spatial readout from its recorded audit. */
+.constellation-hud {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  max-width: 320px;
+  padding: 11px 14px;
+  border: 1px solid rgba(94, 234, 212, 0.24);
+  border-radius: 12px;
+  background: linear-gradient(160deg, rgba(12, 28, 38, 0.72), rgba(5, 11, 18, 0.62));
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  pointer-events: none;
+}
+
+.constellation-hud-kicker {
+  display: block;
+  font-family: var(--mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.constellation-hud strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.86rem;
+  color: var(--text);
+}
+
+.constellation-hud span:last-child {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  color: var(--muted);
 }
 
 /* Axis labels on the split field ----------------------------------------- */
@@ -336,7 +400,7 @@
   z-index: -1;
   width: 100%;
   height: 100%;
-  opacity: 0.66;
+  opacity: 0.85;
   pointer-events: none;
   mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
   -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 55%, transparent 100%);
@@ -358,7 +422,7 @@
   z-index: 0;
   width: 100%;
   height: 100%;
-  opacity: 0.6;
+  opacity: 0.75;
   pointer-events: none;
 }
 
