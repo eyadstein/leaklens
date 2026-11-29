@@ -76,8 +76,10 @@ class ResourceBudget:
             raise ScaleError("memory", "memory_bytes must be at least 32 MiB")
         if self.temp_bytes < 64 * MIB:
             raise ScaleError("disk", "temp_bytes must be at least 64 MiB")
-        if not 1.0 <= self.timeout_seconds <= 86_400.0:
-            raise ScaleError("time", "timeout_seconds must be between 1 and 86400")
+        if not 0 < self.timeout_seconds <= 86_400.0:
+            raise ScaleError(
+                "time", "timeout_seconds must be greater than 0 and at most 86400"
+            )
 
     @property
     def block_values(self) -> int:
@@ -224,6 +226,7 @@ class TempWorkspace:
         self.path = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
         self.budget = budget
         self._written = 0
+        self._peak = 0
 
     def file(self, name: str) -> Path:
         target = self.path / name
@@ -253,6 +256,11 @@ class TempWorkspace:
     def written(self) -> int:
         return self._written
 
+    @property
+    def peak(self) -> int:
+        """Largest on-disk total measured so far, for honest reporting."""
+        return self._peak
+
     def measure(self) -> int:
         total = 0
         for entry in self.path.rglob("*"):
@@ -261,6 +269,7 @@ class TempWorkspace:
                     total += entry.stat().st_size
                 except OSError:
                     pass
+        self._peak = max(self._peak, total)
         return total
 
     def cleanup(self) -> None:

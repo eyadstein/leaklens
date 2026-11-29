@@ -16,6 +16,7 @@ from .drift import DEFAULT_SETTINGS as DEFAULT_DRIFT_SETTINGS
 from .drift import DriftSettings
 from .missingness import DEFAULT_SETTINGS, MissingnessSettings
 from .paths import contained
+from .scale.budget import ResourceBudget, ScaleError
 from .sqlscan import DEFAULT_SETTINGS as DEFAULT_SQL_SETTINGS
 from .sqlscan import SUPPORTED_DIALECTS, SqlSettings
 from .suppression import SuppressionError, SuppressionRule, parse_rules
@@ -41,9 +42,33 @@ _TOP_LEVEL = {
     "sql",
     "drift",
     "graph",
+    "scale",
 }
 _BASELINE_KEYS = {"path", "fail_on_new"}
 _GRAPH_KEYS = {"enabled", "baseline", "snapshot", "update_snapshot", "fail_on_new"}
+_SCALE_KEYS = {
+    "stream",
+    "chunk_rows",
+    "max_bytes",
+    "max_total_mb",
+    "max_rows",
+    "max_columns",
+    "memory_mb",
+    "temp_mb",
+    "temp_dir",
+    "timeout",
+    "progress",
+}
+# config key -> (ResourceBudget field, MiB multiplier, minimum)
+_SCALE_FIELDS = (
+    ("chunk_rows", "chunk_rows", 1, 1),
+    ("max_bytes", "max_bytes", 1, 1),
+    ("max_total_mb", "max_total_bytes", 1024 * 1024, 1),
+    ("max_rows", "max_rows", 1, 1),
+    ("max_columns", "max_columns", 1, 2),
+    ("memory_mb", "memory_bytes", 1024 * 1024, 1),
+    ("temp_mb", "temp_bytes", 1024 * 1024, 1),
+)
 _SQL_KEYS = {"enabled", "dialect", "split_column", "schema"}
 _DRIFT_KEYS = {
     "enabled",
@@ -66,6 +91,9 @@ _MISSINGNESS_KEYS = {
 
 class ConfigError(ValueError):
     """The project configuration is unreadable, unknown or invalid."""
+
+
+DEFAULT_SCALE_BUDGET = ResourceBudget()
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +125,9 @@ class Config:
     graph_snapshot_path: Path | None = None
     graph_update_snapshot: bool | None = None
     graph_fail_on_new: bool | None = None
+    scale: ResourceBudget = DEFAULT_SCALE_BUDGET
+    scale_stream: str | None = None
+    scale_progress: bool | None = None
 
 
 DEFAULT_CONFIG = Config()
@@ -331,6 +362,38 @@ def _parse_drift(data: Any, path: Path) -> DriftSettings:
     return replace(DEFAULT_DRIFT_SETTINGS, **values)
 
 
+def _parse_scale(data: Any, path: Path, base: Path) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: scale must be a table")
+    unknown = sorted(set(data) - _SCALE_KEYS)
+    if unknown:
+        raise ConfigError(f"{path}: unsupported scale keys: {', '.join(unknown)}")
+    values: dict[str, Any] = {}
+    if "stream" in data:
+        stream = _string(data, "stream", path)
+        if stream not in {"auto", "always", "never"}:
+            raise ConfigError(f"{path}: scale.stream must be auto, always or never")
+        values["scale_stream"] = stream
+    if "progress" in data:
+        values["scale_progress"] = _boolean(data, "progress", path)
+    budget: dict[str, Any] = {}
+    for key, field, factor, low in _SCALE_FIELDS:
+        if key in data:
+            budget[field] = _integer(data, key, path, low=low) * factor
+    if "timeout" in data:
+        budget["timeout_seconds"] = _number(
+            data, "timeout", path, low=1.0, high=86_400.0
+        )
+    if "temp_dir" in data:
+        budget["temp_dir"] = _input_path(data, "temp_dir", path, base)
+    if budget:
+        try:
+            values["scale"] = replace(ResourceBudget(), **budget)
+        except ScaleError as exc:
+            raise ConfigError(f"{path}: scale: {exc.message}") from None
+    return values
+
+
 def _parse(data: Any, path: Path) -> Config:
     if not isinstance(data, dict):
         raise ConfigError(f"{path}: configuration must be a table")
@@ -396,6 +459,8 @@ def _parse(data: Any, path: Path) -> Config:
         values["drift"] = _parse_drift(data["drift"], path)
     if "graph" in data:
         values.update(_parse_graph(data["graph"], path, base))
+    if "scale" in data:
+        values.update(_parse_scale(data["scale"], path, base))
     return Config(**values)
 
 

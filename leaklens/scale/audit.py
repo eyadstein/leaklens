@@ -1009,7 +1009,7 @@ def audit_large(
             skipped["target_distribution"] = (
                 f"target has more than {_TARGET_VALUE_CAP:,} distinct values"
             )
-        peak = workspace.measure()
+        peak = workspace.peak
         summary = {
             "engine": "leaklens.scale",
             "rows": train_schema.rows,

@@ -3,8 +3,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
 import threading
+import time
 import webbrowser
 from dataclasses import replace
 from pathlib import Path
@@ -29,6 +31,8 @@ from .missingness import audit_missingness
 from .paths import PathOutsideRoot
 from .readers import read_dataset
 from .report_schema import REPORT_SCHEMA_URL, report_schema
+from .scale import CancelToken, ScaleError, audit_large, streamable
+from .scale.budget import MIB
 from .scanner import SKIP, scan_path
 
 _SEVERITY_COLORS = {
@@ -189,6 +193,18 @@ STARTER_CONFIG = """# LeakLens settings for this project.
 # max_rows = 100000
 # max_columns = 50
 # max_categories = 20
+#
+# [scale]                   # bounded-memory audit for large datasets
+# stream = "auto"           # --stream: auto, always or never
+# chunk_rows = 100000       # --chunk-rows: rows per streaming chunk
+# max_bytes = 1073741824    # --max-bytes: per-file limit in bytes
+# max_total_mb = 2048       # --max-total-mb: combined limit across files
+# max_rows = 25000000       # --max-rows
+# max_columns = 500         # --max-columns
+# memory_mb = 512           # --memory-mb: sort/merge working memory
+# temp_mb = 4096            # --temp-mb: temporary disk budget
+# timeout = 1800            # --timeout: wall-clock budget in seconds
+# progress = false          # --progress: print streaming progress to stderr
 """
 
 # Latest published GitHub tag. Bump only after that release exists, not on a
@@ -990,6 +1006,84 @@ def main(argv=None) -> int:
     )
     p.add_argument("--threshold", type=float, default=None)
     p.add_argument(
+        "--stream",
+        choices=("auto", "always", "never"),
+        default=None,
+        help=(
+            "bounded-memory audit of a large dataset: auto (default) streams "
+            "CSV/TSV/JSON Lines/Parquet files larger than an eighth of the "
+            "memory budget, always streams, never loads the whole file"
+        ),
+    )
+    p.add_argument(
+        "--chunk-rows",
+        type=int,
+        default=None,
+        metavar="INT",
+        help="rows per streaming chunk (default: 100000)",
+    )
+    p.add_argument(
+        "--max-bytes",
+        type=int,
+        default=None,
+        metavar="INT",
+        help="per-file streaming limit in bytes (default: 1 GiB)",
+    )
+    p.add_argument(
+        "--max-total-mb",
+        type=int,
+        default=None,
+        metavar="INT",
+        help="combined streaming limit across files, in MiB (default: 2048)",
+    )
+    p.add_argument(
+        "--max-rows",
+        type=int,
+        default=None,
+        metavar="INT",
+        help="streaming row limit (default: 25000000)",
+    )
+    p.add_argument(
+        "--max-columns",
+        type=int,
+        default=None,
+        metavar="INT",
+        help="streaming column limit (default: 500)",
+    )
+    p.add_argument(
+        "--memory-mb",
+        type=int,
+        default=None,
+        metavar="INT",
+        help="working memory the streaming engine may use, in MiB (default: 512)",
+    )
+    p.add_argument(
+        "--temp-dir",
+        default=None,
+        metavar="PATH",
+        help="scratch directory for the streaming engine (default: OS temp)",
+    )
+    p.add_argument(
+        "--temp-mb",
+        type=int,
+        default=None,
+        metavar="INT",
+        help="temporary disk budget, in MiB (default: 4096)",
+    )
+    p.add_argument(
+        "--timeout",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="wall-clock budget for a streaming audit (default: 1800)",
+    )
+    p.add_argument(
+        "--progress",
+        action="store_true",
+        default=None,
+        help="print streaming progress to stderr",
+    )
+    p.add_argument(
         "--scan",
         nargs="+",
         help="file or folder of .py/.ipynb (and .sql with --sql) to scan",
@@ -1243,6 +1337,67 @@ def main(argv=None) -> int:
     if a.arena and not a.train:
         p.error("--arena needs a CSV")
 
+    stream_mode = choose(a.stream, cfg.scale_stream, "auto")
+    scale_progress = choose(a.progress, cfg.scale_progress, False)
+    overrides = {
+        "chunk_rows": a.chunk_rows,
+        "max_bytes": a.max_bytes,
+        "max_total_bytes": None if a.max_total_mb is None else a.max_total_mb * MIB,
+        "max_rows": a.max_rows,
+        "max_columns": a.max_columns,
+        "memory_bytes": None if a.memory_mb is None else a.memory_mb * MIB,
+        "temp_bytes": None if a.temp_mb is None else a.temp_mb * MIB,
+        "timeout_seconds": a.timeout,
+        "temp_dir": Path(a.temp_dir) if a.temp_dir else None,
+    }
+    try:
+        budget = cfg.scale.replaced(
+            **{key: value for key, value in overrides.items() if value is not None}
+        )
+    except ScaleError as exc:
+        print(f"leaklens: {exc.message}", file=sys.stderr)
+        return 2
+
+    # Auto streams a file that would otherwise be parsed into one frame; the
+    # in-memory path stays the default for datasets that fit comfortably.
+    use_scale = False
+    if a.train:
+        try:
+            train_bytes = Path(a.train).stat().st_size
+        except OSError:
+            train_bytes = 0
+        if stream_mode == "always":
+            use_scale = True
+        elif stream_mode == "auto":
+            use_scale = (
+                streamable(a.train)
+                and (test_path is None or streamable(test_path))
+                and train_bytes > budget.memory_bytes / 8
+            )
+    if use_scale:
+        blocked = []
+        if a.arena:
+            blocked.append(("--arena", "compare model families"))
+        if drift_settings.enabled:
+            blocked.append(("--drift", "train/test drift diagnostics"))
+        if use_ai:
+            blocked.append(("--ai", "AI hypotheses over dataset rows"))
+        if test_path and (
+            use_graph_intelligence
+            or a.graph_out
+            or graph_baseline_path
+            or graph_snapshot_path
+        ):
+            blocked.append(("--intelligence/--graph-*", "the dataset impact analysis"))
+        for flag, what in blocked:
+            print(
+                f"leaklens: {flag} needs both datasets in memory and is not "
+                f"available while streaming; rerun with --stream never to {what}",
+                file=sys.stderr,
+            )
+        if blocked:
+            return 2
+
     baseline = None
     if baseline_path and not writing_baseline:
         try:
@@ -1263,7 +1418,60 @@ def main(argv=None) -> int:
 
     fs, rep, res = [], {}, None
     tr = te = None
-    if a.train:
+    if a.train and use_scale:
+        token = CancelToken()
+        total_input = Path(a.train).stat().st_size + (
+            Path(test_path).stat().st_size if test_path else 0
+        )
+        last_report = [0.0]
+
+        def report_progress(rows: int, done: int) -> None:
+            if not scale_progress:
+                return
+            now = time.monotonic()
+            if now - last_report[0] < 5.0 and done < total_input:
+                return
+            last_report[0] = now
+            share = 100.0 * done / total_input if total_input else 0.0
+            print(
+                f"leaklens: audited {rows:,} rows ({share:.0f}% of input)",
+                file=sys.stderr,
+            )
+
+        previous_handler = None
+        try:
+            # Ctrl+C cancels at the next chunk boundary, so the temp workspace
+            # is still removed instead of being abandoned by the interpreter.
+            previous_handler = signal.signal(signal.SIGINT, lambda *_: token.cancel())
+        except (ValueError, OSError):
+            previous_handler = None
+        try:
+            large = audit_large(
+                a.train,
+                target,
+                budget,
+                test_path=test_path,
+                time_col=time_col,
+                group_col=group_col,
+                threshold=threshold,
+                token=token,
+                progress=report_progress,
+                settings=cfg.missingness,
+            )
+        except ScaleError as exc:
+            print(f"leaklens: {exc.message}", file=sys.stderr)
+            return 130 if exc.kind == "cancelled" else 2
+        finally:
+            if previous_handler is not None:
+                signal.signal(signal.SIGINT, previous_handler)
+        fs += large.findings
+        rep["audit"] = large.audit
+        rep["missingness"] = large.missingness.to_dict()
+        rep["engine"] = large.engine
+        rep["scale"] = large.summary
+        if large.skipped:
+            rep["skipped"] = large.skipped
+    elif a.train:
         try:
             tr = _read_dataset(a.train)
         except ImportError as e:
@@ -1648,6 +1856,7 @@ def main(argv=None) -> int:
             "ai_llm": bool(use_ai_llm),
             "fail_under": fail_under,
             "fail_on_new": fail_on_new,
+            "engine": "scale" if use_scale else "memory",
         }
         try:
             document = audit_manifest.build(
@@ -1675,6 +1884,15 @@ def main(argv=None) -> int:
         print(json.dumps(rep, indent=2))
     else:
         print(f"LeakLens trust score: {rep['trust_score']}/100")
+        if "scale" in rep:
+            scale = rep["scale"]
+            print(
+                f"Engine: streaming ({scale['rows']:,} rows, "
+                f"{scale['files']} file(s), {scale['chunk_rows']:,}-row chunks, "
+                f"{scale['duration_ms'] / 1000:.1f}s)"
+            )
+            for detector, reason in sorted(rep.get("skipped", {}).items()):
+                print(f"Streaming skipped {detector}: {reason}")
         if outcome.diff is not None:
             counts = outcome.diff.counts
             print(

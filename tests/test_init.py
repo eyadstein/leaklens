@@ -68,8 +68,21 @@ def test_starter_config_is_valid_toml(tmp_path):
         "sql",
         "drift",
         "graph",
+        "scale",
     }
     assert set(policy["baseline"]) == {"path", "fail_on_new"}
+    assert set(policy["scale"]) == {
+        "stream",
+        "chunk_rows",
+        "max_bytes",
+        "max_total_mb",
+        "max_rows",
+        "max_columns",
+        "memory_mb",
+        "temp_mb",
+        "timeout",
+        "progress",
+    }
     assert set(policy["graph"]) == {
         "enabled",
         "baseline",
