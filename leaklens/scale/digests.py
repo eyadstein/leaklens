@@ -75,8 +75,83 @@ def _write_run(array: np.ndarray, target: Path) -> int:
     return int(array.size)
 
 
-def _read_array(path: Path) -> np.ndarray:
-    return np.fromfile(path, dtype=np.uint64)
+def _fill(handle, block: int, keep: np.ndarray | None = None) -> np.ndarray | None:
+    """Refill a sorted buffer to at most ``block`` values, or None at EOF."""
+    if keep is not None and keep.size:
+        want = block - int(keep.size)
+        if want > 0:
+            more = np.fromfile(handle, dtype=np.uint64, count=want)
+            if more.size:
+                return np.concatenate([keep, more])
+        return keep
+    chunk = np.fromfile(handle, dtype=np.uint64, count=block)
+    return chunk if chunk.size else None
+
+
+def _merge_unique(
+    left: Path,
+    right: Path,
+    target: Path,
+    block: int,
+    token: CancelToken | None = None,
+) -> None:
+    """Union two sorted-unique files block by block.
+
+    Emitting at most one block per side per step is what keeps the merge's
+    memory a function of ``block`` instead of the column's distinct count.
+    """
+    with open(left, "rb") as a, open(right, "rb") as b, open(target, "wb") as out:
+        la = _fill(a, block)
+        lb = _fill(b, block)
+        last: int | None = None
+        while la is not None or lb is not None:
+            if token is not None:
+                token.check()
+            if la is None:
+                piece = lb
+                lb = _fill(b, block)
+            elif lb is None:
+                piece = la
+                la = _fill(a, block)
+            else:
+                hi = min(la[-1], lb[-1])
+                piece = np.union1d(la[la <= hi], lb[lb <= hi])
+                la = _fill(a, block, la[la > hi])
+                lb = _fill(b, block, lb[lb > hi])
+            if last is not None:
+                piece = piece[piece > np.uint64(last)]
+            if piece.size:
+                out.write(piece.tobytes())
+                last = int(piece[-1])
+
+
+def _merge_all(
+    left: Path,
+    right: Path,
+    target: Path,
+    block: int,
+    token: CancelToken | None = None,
+) -> None:
+    """Merge two sorted files keeping duplicates, one block per side."""
+    with open(left, "rb") as a, open(right, "rb") as b, open(target, "wb") as out:
+        la = _fill(a, block)
+        lb = _fill(b, block)
+        while la is not None or lb is not None:
+            if token is not None:
+                token.check()
+            if la is None:
+                piece = lb
+                lb = _fill(b, block)
+            elif lb is None:
+                piece = la
+                la = _fill(a, block)
+            else:
+                hi = min(la[-1], lb[-1])
+                piece = np.concatenate([la[la <= hi], lb[lb <= hi]])
+                piece.sort()
+                la = _fill(a, block, la[la > hi])
+                lb = _fill(b, block, lb[lb > hi])
+            out.write(piece.tobytes())
 
 
 def sorted_unique(
@@ -89,8 +164,8 @@ def sorted_unique(
     """Return a sorted, de-duplicated file of every value in ``source``.
 
     Blocks are sorted and de-duplicated in memory, written as runs, then merged
-    pairwise with ``np.union1d``; merging is the only step that may hold more
-    than one block, and it holds two sorted arrays at a time.
+    pairwise by streaming both runs a block at a time, so peak memory depends
+    on ``budget.block_values`` rather than on the input size.
     """
     block = budget.block_values
     runs: list[Path] = []
@@ -113,18 +188,15 @@ def sorted_unique(
             if index + 1 >= len(runs):
                 merged.append(runs[index])
                 continue
-            left = _read_array(runs[index])
-            right = _read_array(runs[index + 1])
-            union = np.union1d(left, right)
             target = workdir / f"{name}.merge{len(runs)}_{index:04d}"
-            _write_run(union, target)
+            _merge_unique(runs[index], runs[index + 1], target, block, token)
             runs[index].unlink(missing_ok=True)
             runs[index + 1].unlink(missing_ok=True)
             merged.append(target)
         runs = merged
     final = workdir / f"{name}.sorted"
     runs[0].replace(final)
-    return final, int(_read_array(final).size)
+    return final, int(final.stat().st_size // 8)
 
 
 def distinct_count(
@@ -220,12 +292,8 @@ def sorted_all(
             if index + 1 >= len(runs):
                 merged.append(runs[index])
                 continue
-            left = _read_array(runs[index])
-            right = _read_array(runs[index + 1])
-            combined = np.concatenate([left, right])
-            combined.sort()
             target = workdir / f"{name}.merge{len(runs)}_{index:04d}"
-            _write_run(combined, target)
+            _merge_all(runs[index], runs[index + 1], target, block, token)
             runs[index].unlink(missing_ok=True)
             runs[index + 1].unlink(missing_ok=True)
             merged.append(target)

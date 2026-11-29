@@ -51,6 +51,27 @@ def test_distinct_count_on_empty_file(tmp_path):
     assert distinct_count(digest, tmp_path, _budget(), "empty") == 0
 
 
+def test_sorted_unique_merges_many_small_blocks(monkeypatch, tmp_path):
+    """A merge must stream runs, not load them: many tiny blocks, many levels."""
+    rng = np.random.default_rng(3)
+    values = rng.integers(0, 200, 600, dtype=np.int64)
+    digest = _filled(tmp_path, "v.u64", values)
+    monkeypatch.setattr(ResourceBudget, "block_values", property(lambda self: 7))
+    path, count = sorted_unique(digest, tmp_path, _budget(), "v")
+    expected = np.unique(values)
+    assert count == expected.size
+    np.testing.assert_array_equal(np.fromfile(path, dtype=np.uint64), expected)
+
+
+def test_sorted_all_merges_many_small_blocks(monkeypatch, tmp_path):
+    rng = np.random.default_rng(4)
+    values = rng.integers(0, 50, 400, dtype=np.int64)
+    digest = _filled(tmp_path, "a.u64", values)
+    monkeypatch.setattr(ResourceBudget, "block_values", property(lambda self: 5))
+    path = sorted_all(digest, tmp_path, _budget(), "a")
+    np.testing.assert_array_equal(np.fromfile(path, dtype=np.uint64), np.sort(values))
+
+
 def test_intersection_counts_duplicates_once_per_side(tmp_path):
     left = _filled(tmp_path, "a.u64", [1, 2, 2, 3, 9])
     right = _filled(tmp_path, "b.u64", [2, 2, 3, 4])

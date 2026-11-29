@@ -576,7 +576,7 @@ def _categorical_findings(
                     )
                     continue
                 conditional = (
-                    pair_stats.sum_count_log_count - value_stats.sum_count_log_count
+                    value_stats.sum_count_log_count - pair_stats.sum_count_log_count
                 ) / rows
                 gain = 1.0 - max(0.0, conditional) / base
                 if gain < 0.8:

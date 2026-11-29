@@ -83,8 +83,13 @@ class ResourceBudget:
 
     @property
     def block_values(self) -> int:
-        """uint64 values held by one sort block, at most a quarter of the budget."""
-        return max(250_000, min(4_000_000, self.memory_bytes // (4 * 8)))
+        """uint64 values held by one sort block.
+
+        Measured on the merge path (``np.union1d`` of two blocks) the transient
+        is ~24x the block in bytes, so the divisor keeps the peak near the
+        budget instead of a quarter of it.
+        """
+        return max(250_000, min(4_000_000, self.memory_bytes // 256))
 
     def replaced(self, **changes: object) -> ResourceBudget:
         return replace(self, **changes)

@@ -203,6 +203,46 @@ def test_sampling_above_the_single_feature_bound_matches(tmp_path):
     assert result.summary["sample_rows"]["single_feature_leaks"] == 20_000
 
 
+def test_a_categorical_column_without_signal_is_not_flagged(tmp_path):
+    """Conditional entropy must be H(target | category), not its inverse."""
+    rows = 2_000
+    rng = np.random.default_rng(11)
+    frame = pd.DataFrame(
+        {
+            "code": [f"g{value}" for value in rng.integers(0, 20, rows)],
+            "x": rng.normal(size=rows),
+            "target": rng.integers(0, 2, rows),
+        }
+    )
+    path = _write(frame, tmp_path / "independent.csv")
+    result = audit_large(path, "target", _budget())
+    flagged = [
+        item for item in result.findings if item.kind == "categorical_target_leakage"
+    ]
+    assert flagged == []
+    _assert_parity(result, frame)
+
+
+def test_a_categorical_column_that_determines_the_target_is_flagged(tmp_path):
+    rows = 2_000
+    rng = np.random.default_rng(12)
+    code = rng.integers(0, 20, rows)
+    frame = pd.DataFrame(
+        {
+            "code": [f"g{value}" for value in code],
+            "x": rng.normal(size=rows),
+            "target": code % 2,
+        }
+    )
+    path = _write(frame, tmp_path / "deterministic.csv")
+    result = audit_large(path, "target", _budget())
+    flagged = [
+        item for item in result.findings if item.kind == "categorical_target_leakage"
+    ]
+    assert [item.column for item in flagged] == ["code"]
+    _assert_parity(result, frame)
+
+
 def test_null_target_rows_match(tmp_path):
     frame = _base(600, seed=4)
     frame.loc[np.arange(0, 600, 7), "target"] = np.nan
