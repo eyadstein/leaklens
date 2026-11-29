@@ -124,9 +124,24 @@ def test_preflight_passes_when_space_is_available(tmp_path, monkeypatch):
     preflight(ResourceBudget(), tmp_path, 512 * 1024 * 1024)
 
 
-def test_planned_temp_bytes_is_a_bounded_multiple_of_input():
-    assert planned_temp_bytes(0) == 128 * 1024 * 1024
-    assert planned_temp_bytes(1024**3) < 2 * 1024**3
+def test_planned_temp_bytes_is_a_bounded_multiple_of_the_cells():
+    # An empty frame still needs room for the sort scratch.
+    assert planned_temp_bytes(0, 10) == 64 * 1024 * 1024
+    # 1 GiB-shaped dataset: 17.5M rows of 11 columns.
+    assert planned_temp_bytes(17_500_000, 11) < 4 * 1024**3
+    # Wider frames need proportionally more, never less than one uint64/cell.
+    assert planned_temp_bytes(1_000_000, 50) > 8 * 50 * 1_000_000
+
+
+def test_workspace_check_measures_bytes_on_disk():
+    budget = ResourceBudget(temp_bytes=64 * 1024 * 1024)
+    with TempWorkspace(budget) as workspace:
+        (workspace.path / "blob.bin").write_bytes(b"x" * (65 * 1024 * 1024))
+        with pytest.raises(ScaleError) as exc:
+            workspace.check()
+        assert exc.value.kind == "disk"
+        (workspace.path / "blob.bin").unlink()
+        workspace.check()
 
 
 def test_public_dict_has_no_paths():

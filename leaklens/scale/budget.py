@@ -52,6 +52,7 @@ class ResourceBudget:
     """
 
     max_bytes: int = GIB
+    max_total_bytes: int = 2 * GIB
     max_rows: int = 25_000_000
     max_columns: int = 500
     chunk_rows: int = 100_000
@@ -63,6 +64,8 @@ class ResourceBudget:
     def __post_init__(self) -> None:
         if self.max_bytes < 1 * MIB:
             raise ScaleError("input", "max_bytes must be at least 1 MiB")
+        if self.max_total_bytes < 1 * MIB:
+            raise ScaleError("input", "max_total_bytes must be at least 1 MiB")
         if self.max_rows < 1:
             raise ScaleError("input", "max_rows must be at least 1")
         if self.max_columns < 2:
@@ -87,6 +90,7 @@ class ResourceBudget:
     def public_dict(self) -> dict[str, object]:
         return {
             "max_bytes": self.max_bytes,
+            "max_total_bytes": self.max_total_bytes,
             "max_rows": self.max_rows,
             "max_columns": self.max_columns,
             "chunk_rows": self.chunk_rows,
@@ -100,6 +104,10 @@ class ResourceBudget:
         source = os.environ if env is None else env
         return cls(
             max_bytes=_env_int(source, "LEAKLENS_SCALE_MAX_BYTES", GIB, MIB, 64 * GIB),
+            max_total_bytes=_env_int(
+                source, "LEAKLENS_SCALE_MAX_TOTAL_MB", 2 * 1024, 1, 64 * 1024
+            )
+            * MIB,
             max_rows=_env_int(
                 source, "LEAKLENS_SCALE_MAX_ROWS", 25_000_000, 10, 2_000_000_000
             ),
@@ -132,9 +140,17 @@ def _env_int(
     return max(low, min(high, value))
 
 
-def planned_temp_bytes(input_bytes: int) -> int:
-    """Temp space this audit needs: fixed-width digests plus sort scratch."""
-    return int(input_bytes * 1.5) + 128 * MIB
+def planned_temp_bytes(rows: int, columns: int) -> int:
+    """Temp space one ingest pass needs: one uint64 per cell plus row files.
+
+    Every column, the full row, the shared row, the feature vector, the
+    normalised row and the label/pair files are written before the per-column
+    files are folded into distinct counts, so the peak is a fixed multiple of
+    ``rows * (columns + 8)``.  Sorting scratch is double-buffered on top of
+    that, which the +8 covers for the widest file.
+    """
+    per_cell = 8 * max(int(columns), 0) + 8 * 12
+    return max(0, int(rows)) * per_cell + 64 * MIB
 
 
 def preflight(budget: ResourceBudget, directory: Path, needed: int) -> None:
@@ -220,6 +236,17 @@ class TempWorkspace:
                 "disk",
                 f"temporary files exceeded the {self.budget.temp_bytes / MIB:.0f} MiB "
                 "temp budget; raise --temp-mb or audit a smaller file",
+            )
+
+    def check(self) -> None:
+        """Measure what is on disk and refuse once the temp budget is exceeded."""
+        used = self.measure()
+        if used > self.budget.temp_bytes:
+            raise ScaleError(
+                "disk",
+                f"temporary files use {used / MIB:.0f} MiB, over the "
+                f"{self.budget.temp_bytes / MIB:.0f} MiB temp budget; raise "
+                "--temp-mb or audit a smaller file",
             )
 
     @property

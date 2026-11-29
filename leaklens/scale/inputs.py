@@ -49,6 +49,8 @@ class Schema:
     delimiter: str = ","
     rows: int = 0
     byte_count: int = 0
+    # Non-null target rows, needed to reproduce pandas' sample positions.
+    target_rows: int = 0
 
     @property
     def column_count(self) -> int:
@@ -218,12 +220,15 @@ def probe(
     budget: ResourceBudget,
     token: CancelToken | None = None,
     deadline: Deadline | None = None,
+    *,
+    target: str | None = None,
 ) -> Schema:
     """One bounded pass resolving dtypes and counting rows.
 
     The pass is what makes chunked hashing equal whole-file hashing; it also
     measures the file against the row, column, byte and time budgets before
-    any detector runs.
+    any detector runs.  When ``target`` is given it also counts the non-null
+    target rows, which the sampling detector needs before the ingest pass.
     """
     path = Path(path)
     ext = _require_streamable(path)
@@ -237,6 +242,7 @@ def probe(
             f"{budget.max_bytes / MIB:.1f} MiB per-file limit",
         )
     rows = 0
+    target_rows = 0
     dtypes: list[list[str]] = []
     columns: list[str] = []
     for chunk in _read_chunks(path, ext, min(budget.chunk_rows, 200_000), ","):
@@ -255,6 +261,8 @@ def probe(
                 "parse", f"{path.name}: the column header changes partway through"
             )
         rows += len(chunk)
+        if target is not None and target in chunk.columns:
+            target_rows += int(chunk[target].notna().sum())
         if rows > budget.max_rows:
             raise ScaleError(
                 "input",
@@ -271,6 +279,7 @@ def probe(
         delimiter=",",
         rows=rows,
         byte_count=size,
+        target_rows=target_rows,
     )
 
 
@@ -287,7 +296,13 @@ def iter_chunks(
     ext = _require_streamable(path)
     rows = 0
     report = progress or no_progress
-    for chunk in _read_chunks(path, ext, budget.chunk_rows, schema.delimiter):
+    # ``chunk_rows`` is a ceiling: a wide frame of 100k rows can be many
+    # hundreds of MiB, so the effective chunk shrinks to fit the memory budget.
+    chunk_rows = min(
+        budget.chunk_rows,
+        max(1_000, budget.memory_bytes // (32 * max(schema.column_count, 1))),
+    )
+    for chunk in _read_chunks(path, ext, chunk_rows, schema.delimiter):
         if token is not None:
             token.check()
         if deadline is not None:
@@ -354,7 +369,9 @@ def validate_prefix(path: Path, limit: int = 128 * 1024) -> None:
     if not lines:
         raise ScaleError("parse", f"{path.name} is empty")
     delimiter = "\t" if ext == ".tsv" else ","
-    if len(lines[0].split(delimiter)) < 2:
+    # A one-column file is legitimate; a file whose header uses a different
+    # common separator is the mistake this check exists to catch.
+    if delimiter not in lines[0] and any(other in lines[0] for other in (";", "|")):
         raise ScaleError(
             "format",
             f"{path.name} is not {delimiter!r}-separated; save the dataset as a "
