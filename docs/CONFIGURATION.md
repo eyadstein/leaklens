@@ -134,6 +134,35 @@ min_effect = 0.20
 
 Lowering `min_effect` or `min_rows` increases sensitivity and false positives. The target column is never compared, constant and fully missing columns are skipped, and no data or split is modified. See [DRIFT.md](DRIFT.md).
 
+## `[scale]`
+
+The bounded-memory engine used when a dataset is larger than the in-memory path. Every key has a CLI flag; explicit flags win over this table.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `stream` | string | `"auto"` | `auto`, `always` or `never` (`--stream`) |
+| `chunk_rows` | integer 1–1,000,000 | `100000` | rows parsed per chunk (`--chunk-rows`) |
+| `max_bytes` | integer >= 1 MiB | `1073741824` (1 GiB) | per-file limit (`--max-bytes`) |
+| `max_total_mb` | integer >= 1 | `2048` | combined limit across the audited files (`--max-total-mb`) |
+| `max_rows` | integer >= 1 | `25000000` | rows per file (`--max-rows`) |
+| `max_columns` | integer >= 2 | `500` | columns per file (`--max-columns`) |
+| `memory_bytes` | integer >= 32 MiB | `536870912` (512 MiB) | working memory for one sort/merge block (`--memory-mb`) |
+| `temp_bytes` | integer >= 64 MiB | `4294967296` (4 GiB) | temporary disk budget (`--temp-mb`) |
+| `timeout_seconds` | number | `1800` | wall-clock budget (`--timeout`) |
+| `temp_dir` | relative path | - | where temp files go (`--temp-dir`) |
+| `progress` | boolean | `false` | print ingest progress to stderr (`--progress`) |
+
+```toml
+[scale]
+stream = "auto"
+chunk_rows = 100000
+max_total_mb = 2048
+memory_mb = 512
+temp_mb = 4096
+```
+
+`auto` keeps the in-memory engine until a streamable input passes an eighth of `memory_bytes`; `always` streams regardless of size; `never` refuses to stream. The engine writes fixed-width digest files to a private directory under the OS temp root, sorts and merges them with bounded blocks, and removes the directory on success, error and cancellation. It accepts CSV, TSV, JSON Lines and Parquet; `.json`, `.xlsx` and `.feather` are parsed in one piece. `--arena`, `--drift`, `--ai` and graph impact with a held-out split need materialised frames and refuse in streaming mode, naming `--stream never`. See [LIVE_SCANNING.md](LIVE_SCANNING.md) and [WORKSPACE.md](WORKSPACE.md).
+
 ## Starter file
 
 ```sh

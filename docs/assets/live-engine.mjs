@@ -255,6 +255,7 @@ export function capabilitySummary(capabilities) {
     timeoutSeconds: limits.timeout_seconds,
     maxSourceBytes: limits.max_source_bytes,
     checks: Array.isArray(capabilities?.checks) ? capabilities.checks : [],
+    streaming: capabilities?.limits?.streaming || null,
     privacy: typeof capabilities?.privacy === "string" ? capabilities.privacy : "",
     storage: capabilities?.storage || "unknown",
     version: capabilities?.version || "",

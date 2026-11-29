@@ -158,7 +158,12 @@ test("capabilitySummary supplies honest defaults", () => {
   assert.equal(summary.maxRows, 100);
   assert.deepEqual(summary.formats, [".csv", ".json"]);
   assert.equal(summary.storage, "none");
+  assert.equal(summary.streaming, null);
   assert.equal(capabilitySummary(null).maxBytes, DEFAULT_LIMITS.max_bytes);
+  const streamed = capabilitySummary({
+    limits: { streaming: { formats: ["csv"], max_bytes: 1 } },
+  });
+  assert.deepEqual(streamed.streaming.formats, ["csv"]);
 });
 
 test("targetOptions prefers real candidates that exist in the columns", () => {

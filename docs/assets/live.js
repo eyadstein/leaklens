@@ -67,6 +67,7 @@ const ui = {
   connectionBadge: $("[data-connection-badge]"),
   offline: $("[data-offline]"),
   limits: $("[data-limits]"),
+  streaming: $("[data-streaming]"),
   formats: $("[data-formats]"),
   upload: $("[data-upload-panel]"),
   config: $("[data-config-panel]"),
@@ -247,6 +248,15 @@ const renderLimits = (capabilities = null) => {
     setText(
       ui.limits,
       `${formatBytes(summary.maxBytes)} per file · ${rows.toLocaleString()} rows · ${summary.timeoutSeconds}s scan timeout`
+    );
+  }
+  if (ui.streaming) {
+    const stream = summary.streaming;
+    setText(
+      ui.streaming,
+      stream && Array.isArray(stream.formats)
+        ? `Local workspace: streams ${stream.formats.join(", ")} up to ${formatBytes(stream.max_bytes)} from disk; this page uses the public upload API.`
+        : "Local workspace: streams large CSV and Parquet files from disk; this page uses the public upload API."
     );
   }
 };

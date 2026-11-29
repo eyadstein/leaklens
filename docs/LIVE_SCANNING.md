@@ -355,6 +355,28 @@ CSV and JSON are available with the base dependencies. `.xlsx` needs
 reports each format as `enabled`, `configured` and `installed`, and the UI
 only offers formats the backend actually enables.
 
+### Large local files: the streaming engine
+
+The public upload endpoint stays bounded: `LEAKLENS_PUBLIC_MAX_BYTES` is still
+4 MiB by default, `LEAKLENS_PUBLIC_MAX_ROWS` 5,000, and the request body limit
+is `2 × max_bytes + 2 MiB`. Nothing here accepts an unauthenticated 1 GiB
+upload.
+
+Large local files are audited by the CLI and by the interactive workspace
+(`leaklens workspace`), both of which read a path on the same machine. When an
+input is larger than the in-memory limit, `leaklens.scale` ingests it in
+chunks, writes fixed-width digest files to a private temp directory, and runs
+the same detector builders and the same `leakage.score()` as the in-memory
+path. The default budget is 1 GiB per file, 2 GiB combined, 25 M rows, 500
+columns, 512 MiB of sort/merge memory, 4 GiB of temp disk and 1,800 s; every
+value is a CLI flag and a `[scale]` key. See
+[CONFIGURATION.md](CONFIGURATION.md#scale) and [WORKSPACE.md](WORKSPACE.md).
+
+`GET /capabilities` advertises this additively under `limits.streaming`:
+`{"engine": "leaklens.scale", "scope": "local workspace", "public_uploads":
+false, "formats": [...], "max_bytes": 1073741824}`. A client must not read that
+as an upload limit; the public upload path enforces `limits.max_bytes`.
+
 ## Security model
 
 Uploads are treated as hostile input:

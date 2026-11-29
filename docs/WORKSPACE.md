@@ -189,30 +189,45 @@ and never adds a node, edge, rationale or provenance record.
 
 ## What one dataset audit does
 
-A dataset audit is not a source scan with a different label: it is the public
-API's audited pipeline, called in a background thread.
+A dataset audit is not a source scan with a different label: it is the audited
+pipeline, called in a background thread. The workspace picks one of two engines
+by file size and format, and both feed the same findings, policy and score.
 
-1. Resolves the path inside the workspace root and reads the bytes bounded by
-   the same `GuardLimits` the public API applies (4 MiB, 5,000 rows, 200
-   columns, 750,000 cells).
-2. Runs `upload_guard.guard_upload` on it, so unsupported extensions, disabled
-   formats, missing optional parsers, empty files and content that does not
-   match its extension are rejected with the public API's status codes and
-   messages.
-3. Calls `public_api.run_audit_job` with the target, threshold, optional
-   held-out file, and optional time/group columns. That function owns parsing,
-   target validation, `leakage.scan`, split/feature/near-duplicate/temporal
-   overlap, group risk, `audit()`, `analyze_dataset_impact()`, `score()`, the
-   intelligence payload and `report.render`.
+1. Resolves every path inside the workspace root and compares the file size
+   with the in-memory upload limit. Files at or below 4 MiB keep the original
+   path unchanged.
+2. A larger file in a format the workspace enables and the chunked reader
+   understands (CSV, TSV, JSON Lines, Parquet) goes to
+   `public_api.run_stream_job` from the resolved path. Nothing calls
+   `read_bytes()`, nothing builds a whole-file DataFrame, and the budget comes
+   from `[scale]` plus `LEAKLENS_WORKSPACE_MAX_BYTES` (1 GiB default),
+   `LEAKLENS_WORKSPACE_MAX_ROWS`, `LEAKLENS_WORKSPACE_CHUNK_ROWS` and
+   `LEAKLENS_WORKSPACE_TIMEOUT_SECONDS`. A file over the budget is rejected
+   before it is opened, naming the limit.
+3. Small files run `upload_guard.guard_upload` and
+   `public_api.run_audit_job`: unsupported extensions, disabled formats,
+   missing optional parsers, empty files and content that does not match its
+   extension are rejected with the public API's status codes and messages.
+   That function owns parsing, target validation, `leakage.scan`,
+   split/feature/near-duplicate/temporal overlap, group risk, `audit()`,
+   `analyze_dataset_impact()`, `score()`, the intelligence payload and
+   `report.render`.
 4. Adds two presentation-only keys to each finding (`index`, `advice`), applies
    the same `policy.apply_policy()` step as source scans to the serialized
-   findings, and keeps the rest of the engine payload as the API returns it.
+   findings, and keeps the rest of the engine payload as the engine returns it.
    Baseline statuses therefore match the CLI for the same dataset root and
    baseline; the audit engine itself is unchanged.
 
-`POST /api/datasets/inspect` parses once with `run_inspect_job` to list columns,
-preview rows and target candidates, so the UI can offer real choices instead of
-free text. Nothing is cached between calls; a full audit re-reads the file once.
+The streamed path runs the same detector builders and the same
+`leakage.score()`; it only changes where the values live. A held-out split is
+compared by digest, so `impact` is `null` and `skipped.dataset_impact` explains
+why instead of showing an empty panel. `include_ai` needs materialised frames
+and is refused for a streamed audit (422 `stream_unsupported`).
+
+`POST /api/datasets/inspect` parses once with `run_inspect_job` for small files
+and with `describe_large` for large streamable ones, so columns, preview rows
+and target candidates come from the same bounded pass the audit uses. Nothing
+is cached between calls; a full audit re-reads the file once.
 
 Supported input is whatever the installed parsers allow: CSV and JSON always,
 `.xlsx` / `.parquet` / `.feather` only when their extra is installed **and** the
@@ -250,9 +265,9 @@ status or the trust score.
 | `GET /api/source?path=...&line=N` | read-only source window around a line |
 | `POST /api/datasets/inspect` | `{"path": "train.csv"}` → columns, preview, target candidates |
 | `POST /api/datasets` | `{"path", "target", "threshold", "test_path", "time_col", "group_col", "baseline", "include_ai"}` → `{"dataset_id"}` (202) |
-| `GET /api/datasets/{id}` | state, echoed request, error, elapsed |
+| `GET /api/datasets/{id}` | state, engine, rows read, progress, echoed request, error, elapsed |
 | `GET /api/datasets/{id}/events` | `text/event-stream` snapshots → optional `failure` → `done` |
-| `POST /api/datasets/{id}/cancel` | cancel before the engine starts (409 once it runs) |
+| `POST /api/datasets/{id}/cancel` | cancel before the engine starts, or stop a streamed audit at the next chunk (409 only while the in-memory engine runs) |
 | `GET /api/datasets/{id}/results` | the audit payload (409 until finished, or with the failure message) |
 | `GET /api/datasets/{id}/graph` | bounded evidence-graph page from the audit's nested `intelligence` (409 until finished) |
 | `GET /api/datasets/{id}/report` | the static HTML report for the audit |
@@ -268,13 +283,20 @@ reachable; they are lost when the server restarts.
   so starting either while the other runs returns 409.
 - Cancellation of a scan is checked between files. A single very large file
   finishes first: Python threads cannot be killed safely.
-- A dataset audit can be cancelled while it is `queued`. Once `run_audit_job` is
-  running there is no progress hook to interrupt, so cancelling returns 409 with
-  that explanation instead of pretending to stop.
+- A dataset audit can be cancelled while it is `queued`. A streamed audit can
+  also be cancelled while it is `auditing`: the token is checked between
+  chunks, the temp workspace is removed, and the session becomes `cancelled`
+  with no results. The in-memory `run_audit_job` has no progress hook, so
+  cancelling it while it runs returns 409 with that explanation instead of
+  pretending to stop.
+- A streamed audit never presents a partial result as complete: a cancelled,
+  timed-out, disk-limited or failed audit has no results endpoint payload.
 - All paths are resolved and must stay inside the workspace root; anything else
   returns 422.
 - At most 5,000 files per scan, 1 MB source previews, and the public API's
-  dataset limits for audits.
+  dataset limits for small audits. Streamed audits use the `[scale]` budget
+  instead: 1 GiB per file, 2 GiB combined, 25 M rows, 500 columns, 512 MiB of
+  sort/merge memory and 4 GiB of temp disk by default.
 - A file that fails to read is reported per file; the rest of the scan continues.
   A failed audit keeps its engine error (`code` + message) and surfaces it on
   the status endpoint, the results endpoint and in the UI.
@@ -319,3 +341,11 @@ trust/finding/policy invariance for both scan types, failure isolation
 (`ai_unavailable`), policy-active findings in the source-scan AI pass,
 single-slot refusal with AI on, and HTML escaping of AI text in the workspace
 report.
+
+Phase 21A adds `tests/test_workspace_dataset_scale.py`: a 6 MiB CSV streams,
+completes, reports its row count and leaves no temp directory; a streamed audit
+cancels at the next chunk and exposes no results; inspect streams metadata
+without the in-memory reader; a file over the configured limit is rejected by
+name before it is opened; AI is refused for a streamed dataset; `/api/info`
+reports the streaming budget; and each `LEAKLENS_WORKSPACE_*` override reaches
+`workspace_budget()`.

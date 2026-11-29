@@ -281,6 +281,8 @@ leaklens --scan . --intelligence --graph-out evidence.mmd
 
 `leaklens --help` lists every flag and default; [docs/CONFIGURATION.md](docs/CONFIGURATION.md) lists the same options as configuration keys.
 
+Datasets larger than the in-memory path are audited in chunks by the bounded-memory engine instead of being loaded whole. The CLI switches automatically for streamable inputs (CSV, TSV, JSON Lines, Parquet); `--stream always|never` overrides that, and the `[scale]` table sets the per-file, combined, row, column, memory, temp-disk and timeout budgets. The same engine backs large local files in `leaklens workspace`. Public uploads are unchanged and stay at 4 MiB by default; see [docs/LIVE_SCANNING.md](docs/LIVE_SCANNING.md) and [docs/WORKSPACE.md](docs/WORKSPACE.md).
+
 ## GitHub Action
 
 The Action installs the CLI and runs `leaklens --scan` on a file or folder. It does not run a dataset audit; use a `run:` step for that.
