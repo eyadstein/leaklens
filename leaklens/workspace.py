@@ -39,8 +39,19 @@ from .intelligence import analyze_findings
 from .leakage import Finding, score
 from .paths import PathOutsideRoot, contained, resolve_within
 from .policy import PolicyOutcome, apply_policy
-from .public_api import GuardLimits, _threshold, run_audit_job, run_inspect_job
+from .public_api import (
+    GuardLimits,
+    _env_int,
+    _threshold,
+    run_audit_job,
+    run_inspect_job,
+    run_stream_inspect_job,
+    run_stream_job,
+)
 from .report import render
+from .scale import CancelToken, ResourceBudget, streamable
+from .scale.budget import GIB, MIB
+from .scale.inputs import STREAMABLE_SUFFIXES
 from .scanner import scan_file, scan_targets
 from .sqlscan import SqlSettings, scan_sql_file
 from .sqlscan import available as sql_available
@@ -88,6 +99,34 @@ _CELL = re.compile(r"\[cell (\d+)\]")
 ACTIVE_STATES = frozenset({"running", "queued", "auditing"})
 # The same hard limits the public audit API applies to an uploaded dataset.
 DATASET_LIMITS = GuardLimits()
+# Anything larger than the in-memory upload limit is audited by the streaming
+# engine from the resolved path; the defaults match ResourceBudget.
+WORKSPACE_STREAM_MAX_BYTES = GIB
+
+
+def workspace_budget() -> ResourceBudget:
+    """The streaming budget for one workspace audit, overridable by env."""
+    base = ResourceBudget.from_env()
+    max_bytes = _env_int(
+        "LEAKLENS_WORKSPACE_MAX_BYTES", WORKSPACE_STREAM_MAX_BYTES, MIB, 64 * GIB
+    )
+    return base.replaced(
+        max_bytes=max_bytes,
+        max_rows=_env_int(
+            "LEAKLENS_WORKSPACE_MAX_ROWS", base.max_rows, 10, 2_000_000_000
+        ),
+        chunk_rows=_env_int(
+            "LEAKLENS_WORKSPACE_CHUNK_ROWS", base.chunk_rows, 1, 1_000_000
+        ),
+        timeout_seconds=float(
+            _env_int(
+                "LEAKLENS_WORKSPACE_TIMEOUT_SECONDS",
+                int(base.timeout_seconds),
+                1,
+                86_400,
+            )
+        ),
+    )
 
 
 class WorkspacePathError(ValueError):
@@ -178,8 +217,9 @@ class ScanSession:
 class DatasetSession:
     """One dataset audit: its request, stage and final engine payload.
 
-    Stage-based rather than item-based progress: the engine call is a single
-    opaque ``run_audit_job``, so there is no finer signal to report honestly.
+    Small files use the in-memory engine; anything larger than the upload limit
+    is streamed from the resolved path, so progress is reported from the ingest
+    callback and cancellation is honoured between chunks.
     """
 
     dataset_id: str
@@ -193,6 +233,11 @@ class DatasetSession:
     baseline: Baseline | None = None
     rules: tuple[SuppressionRule, ...] = ()
     baseline_path: str | None = None
+    stream: bool = False
+    budget: ResourceBudget | None = None
+    bytes_total: int = 0
+    rows: int = 0
+    bytes_done: int = 0
     cancel: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)
     created_at: float = field(default_factory=time.time)
@@ -206,6 +251,12 @@ class DatasetSession:
     def elapsed_ms(self) -> float:
         return round((time.perf_counter() - self.started_at) * 1000, 1)
 
+    def record_progress(self, rows: int, done_bytes: int) -> None:
+        """Ingest callback: keep the furthest point reached, never go backwards."""
+        with self.lock:
+            self.rows = max(self.rows, int(rows))
+            self.bytes_done = max(self.bytes_done, int(done_bytes))
+
     def request(self) -> dict[str, Any]:
         return {
             "file": self.path.name,
@@ -218,10 +269,19 @@ class DatasetSession:
 
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
+            if self.state == "done":
+                progress = 1.0
+            elif self.bytes_total:
+                progress = round(min(1.0, self.bytes_done / self.bytes_total), 3)
+            else:
+                progress = 0.0
             return {
                 "dataset_id": self.dataset_id,
                 "state": self.state,
+                "engine": "leaklens.scale" if self.stream else "leaklens.python",
                 "request": self.request(),
+                "rows": self.rows,
+                "progress": progress,
                 "error": dict(self.error) if self.error else None,
                 "elapsed_ms": self.elapsed_ms(),
             }
@@ -741,6 +801,7 @@ def _scan_change_key(snapshot: dict[str, Any]) -> tuple[Any, ...]:
 def _dataset_change_key(snapshot: dict[str, Any]) -> tuple[Any, ...]:
     return (
         snapshot["state"],
+        snapshot.get("rows", 0),
         json.dumps(snapshot["request"], sort_keys=True, default=str),
         json.dumps(snapshot["error"], sort_keys=True, default=str),
     )
@@ -1317,7 +1378,57 @@ class WorkspaceScanManager:
             target.name, self._dataset_bytes(target, value), DATASET_LIMITS
         )
 
+    @staticmethod
+    def _stream_paths(paths: list[Path]) -> bool:
+        """Stream only formats this workspace already accepts and can parse."""
+        enabled = {
+            item["extension"]
+            for item in available_formats(DATASET_LIMITS)
+            if item["enabled"]
+        }
+        return all(
+            streamable(path) and path.suffix.lower() in enabled for path in paths
+        )
+
+    @staticmethod
+    def _check_stream_bytes(paths: list[Path], budget: ResourceBudget) -> int:
+        """Refuse an oversized local file before the engine reads a byte."""
+
+        def label(value: int) -> str:
+            return (
+                f"{value / GIB:.2f} GiB" if value >= GIB else f"{value / MIB:.1f} MiB"
+            )
+
+        total = 0
+        for path in paths:
+            if not path.is_file():
+                raise WorkspacePathError(f"not a dataset file: {path.name}")
+            size = path.stat().st_size
+            if size > budget.max_bytes:
+                raise UploadRejected(
+                    f"{path.name} is {label(size)}; the workspace streaming "
+                    f"limit is {label(budget.max_bytes)} per file. Raise "
+                    "LEAKLENS_WORKSPACE_MAX_BYTES or split the file.",
+                    413,
+                    "upload_too_large",
+                )
+            total += size
+        if total > budget.max_total_bytes:
+            raise UploadRejected(
+                f"The audit covers {label(total)} across {len(paths)} file(s), "
+                f"over the {label(budget.max_total_bytes)} combined limit. Raise "
+                "LEAKLENS_SCALE_MAX_TOTAL_MB or audit fewer files.",
+                413,
+                "input_limit",
+            )
+        return total
+
     def inspect_dataset(self, value: str) -> dict[str, Any]:
+        target = self.resolve(value)
+        if target.is_file() and self._stream_paths([target]):
+            budget = workspace_budget()
+            self._check_stream_bytes([target], budget)
+            return run_stream_inspect_job(target, budget)
         return run_inspect_job(self.open_dataset(value), DATASET_LIMITS)
 
     def start_dataset(
@@ -1333,27 +1444,55 @@ class WorkspaceScanManager:
         include_ai: bool = False,
     ) -> DatasetSession:
         threshold = _threshold(threshold)
-        upload = self.open_dataset(path)
-        test_upload = self.open_dataset(test_path) if test_path else None
+        main_path = self.resolve(path)
+        held_path = self.resolve(test_path) if test_path else None
+        paths = [main_path, *([held_path] if held_path is not None else [])]
+        # Small streamable files keep the in-memory engine (and its exact
+        # existing behaviour); only files past the upload limit are streamed.
+        stream = self._stream_paths(paths) and any(
+            item.stat().st_size > DATASET_LIMITS.max_bytes
+            for item in paths
+            if item.is_file()
+        )
+        budget = None
+        upload = test_upload = None
+        bytes_total = 0
+        if stream:
+            budget = workspace_budget()
+            bytes_total = self._check_stream_bytes(paths, budget)
+        else:
+            upload = self.open_dataset(path)
+            test_upload = self.open_dataset(test_path) if test_path else None
         name = (target or "").strip()
         if not name:
             raise UploadRejected(
                 "Choose a target column before scanning.", 422, "missing_target"
             )
+        if stream and include_ai:
+            raise UploadRejected(
+                "AI analysis needs the in-memory engine and is unavailable for "
+                "streamed datasets. Audit a smaller file or run LeakLens "
+                "locally with --stream never.",
+                422,
+                "stream_unsupported",
+            )
         baseline_doc, rules, baseline_label = self._policy(baseline)
         with self._lock:
             session = DatasetSession(
                 dataset_id=secrets.token_hex(6),
-                path=self.resolve(path),
+                path=main_path,
                 target=name,
                 threshold=threshold,
-                test_path=self.resolve(test_path) if test_path else None,
+                test_path=held_path,
                 time_col=(time_col or "").strip() or None,
                 group_col=(group_col or "").strip() or None,
                 include_ai=include_ai,
                 baseline=baseline_doc,
                 rules=rules,
                 baseline_path=baseline_label,
+                stream=stream,
+                budget=budget,
+                bytes_total=bytes_total,
             )
             self._claim(session)
             self._datasets[session.dataset_id] = session
@@ -1382,8 +1521,14 @@ class WorkspaceScanManager:
                 session.completed_at = time.time()
                 return session
             if session.state == "auditing":
+                if session.stream:
+                    # The engine checks the token between chunks and removes
+                    # its temp workspace before it reports the cancellation.
+                    session.cancel.set()
+                    return session
                 raise WorkspaceBusy(
-                    "the audit engine is already running and cannot be interrupted"
+                    "the in-memory audit engine is already running and cannot "
+                    "be interrupted; large datasets stream and can be cancelled"
                 )
         raise WorkspaceBusy("audit is not running")
 
@@ -1532,28 +1677,49 @@ class WorkspaceScanManager:
                 return
             session.state = "auditing"
         try:
-            # The public audit job is the whole engine: parse, validate, scan,
-            # impact, intelligence payload and HTML report.
-            payload = run_audit_job(
-                upload,
-                DATASET_LIMITS,
-                session.target,
-                session.threshold,
-                test_upload,
-                session.time_col,
-                session.group_col,
-                include_intelligence=True,
-                include_ai=session.include_ai,
-            )
+            if session.stream:
+                # Bounded-memory engine: digests on disk, no DataFrame of the
+                # whole file, and cancellation between chunks.
+                payload = run_stream_job(
+                    session.path,
+                    session.budget,
+                    session.target,
+                    session.threshold,
+                    session.test_path,
+                    session.time_col,
+                    session.group_col,
+                    include_ai=False,
+                    include_intelligence=True,
+                    token=CancelToken(session.cancel),
+                    progress=session.record_progress,
+                )
+            else:
+                # The public audit job is the whole in-memory engine: parse,
+                # validate, scan, impact, intelligence payload and HTML report.
+                payload = run_audit_job(
+                    upload,
+                    DATASET_LIMITS,
+                    session.target,
+                    session.threshold,
+                    test_upload,
+                    session.time_col,
+                    session.group_col,
+                    include_intelligence=True,
+                    include_ai=session.include_ai,
+                )
         except UploadRejected as exc:
             with session.lock:
-                session.state = "failed"
+                if exc.code == "cancelled":
+                    session.state = "cancelled"
+                    session.error = None
+                else:
+                    session.state = "failed"
+                    session.error = {
+                        "status": exc.status_code,
+                        "code": exc.code,
+                        "message": exc.message,
+                    }
                 session.completed_at = time.time()
-                session.error = {
-                    "status": exc.status_code,
-                    "code": exc.code,
-                    "message": exc.message,
-                }
             return
         except Exception as exc:  # noqa: BLE001 - report, never crash the server
             with session.lock:
@@ -1685,6 +1851,13 @@ def create_workspace_app(root: str | Path | None = None) -> FastAPI:
             "sql_available": sql_available(),
             "dataset_limits": DATASET_LIMITS.to_public_dict(),
             "dataset_formats": available_formats(DATASET_LIMITS),
+            "streaming": {
+                "enabled": True,
+                "engine": "leaklens.scale",
+                "formats": sorted(suffix.lstrip(".") for suffix in STREAMABLE_SUFFIXES),
+                "in_memory_below_bytes": DATASET_LIMITS.max_bytes,
+                "budget": workspace_budget().public_dict(),
+            },
             "threshold_range": [0.5, 1.0],
             "default_threshold": 0.95,
             "config": config_info,

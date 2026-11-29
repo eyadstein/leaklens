@@ -34,8 +34,9 @@ def test_the_api_payloads_name_the_schema() -> None:
     api = CLI.with_name("public_api.py").read_text(encoding="utf-8")
     stamps = re.findall(r'"\$schema":\s*REPORT_SCHEMA_URL', api)
 
-    assert len(stamps) == 2, (
-        f"expected /audit and /scan to name the schema, found {len(stamps)}"
+    assert len(stamps) == 3, (
+        f"expected /audit, /scan and the streaming audit to name the schema, "
+        f"found {len(stamps)}"
     )
 
 

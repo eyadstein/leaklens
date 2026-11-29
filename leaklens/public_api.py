@@ -32,6 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Any, ClassVar
 
 try:
@@ -73,6 +74,8 @@ from .missingness import audit_missingness
 from .ratelimit import SlidingWindowLimiter
 from .report import render
 from .report_schema import REPORT_SCHEMA_URL
+from .scale.budget import CancelToken, ProgressFn, ResourceBudget, ScaleError
+from .scale.inputs import STREAMABLE_SUFFIXES
 from .scanner import scan_source
 from .upload_guard import (
     DEFAULT_FORMATS,
@@ -91,6 +94,10 @@ _IP_CHARS = re.compile(r"^[0-9a-fA-F:.]{3,64}$")
 
 MAX_SOURCE_BYTES = 262_144
 MAX_GRAPH_SNAPSHOT_BYTES = 2 * 1024 * 1024
+# Streaming is a local-workspace capability.  Public uploads keep their own
+# conservative byte limit; this constant is the default the workspace uses.
+STREAMING_MAX_BYTES = 1024 * 1024 * 1024
+STREAMING_FORMATS = tuple(sorted(suffix.lstrip(".") for suffix in STREAMABLE_SUFFIXES))
 _CODE_NAME = "snippet.py"
 
 
@@ -178,6 +185,14 @@ class PublicSettings:
         data = self.limits.to_public_dict()
         data.update(
             {
+                "engine": "leaklens.python",
+                "streaming": {
+                    "engine": "leaklens.scale",
+                    "scope": "local workspace",
+                    "public_uploads": False,
+                    "formats": list(STREAMING_FORMATS),
+                    "max_bytes": STREAMING_MAX_BYTES,
+                },
                 "max_source_bytes": MAX_SOURCE_BYTES,
                 "timeout_seconds": self.timeout_seconds,
                 "rate_limit_requests": self.rate_limit_requests,
@@ -732,6 +747,146 @@ def run_audit_job(
             "ai": ai_payload,
         },
         title=f"LeakLens report - {upload.filename}",
+    )
+    return payload
+
+
+def _scale_rejection(exc: ScaleError) -> UploadRejected:
+    """Map the engine's closed error vocabulary onto the upload contract."""
+    status, code = {
+        "input": (422, "input_limit"),
+        "memory": (413, "memory_limit"),
+        "disk": (507, "temp_disk_limit"),
+        "time": (504, "time_limit"),
+        "cancelled": (409, "cancelled"),
+        "parse": (422, "parse_failed"),
+        "format": (415, "unsupported_format"),
+    }.get(exc.kind, (422, "audit_failed"))
+    return UploadRejected(exc.message, status, code)
+
+
+def run_stream_inspect_job(
+    path: Path | str,
+    budget: ResourceBudget,
+    *,
+    token: CancelToken | None = None,
+    progress: ProgressFn | None = None,
+) -> dict[str, Any]:
+    """Describe a large local dataset without loading it into one frame."""
+    from .scale import describe_large
+
+    try:
+        result = describe_large(path, budget, token=token, progress=progress)
+    except ScaleError as exc:
+        raise _scale_rejection(exc) from None
+    result["file"] = Path(path).name
+    return result
+
+
+def run_stream_job(
+    path: Path | str,
+    budget: ResourceBudget,
+    target: str,
+    threshold: float,
+    test_path: Path | str | None = None,
+    time_col: str | None = None,
+    group_col: str | None = None,
+    include_ai: bool = False,
+    include_intelligence: bool = False,
+    *,
+    token: CancelToken | None = None,
+    progress: ProgressFn | None = None,
+) -> dict[str, Any]:
+    """Audit a large local dataset with the bounded-memory engine.
+
+    This is the workspace's path, not an HTTP upload: the caller already owns
+    the file on disk.  Public uploads keep their own small byte limit.
+    """
+    from .scale import audit_large
+
+    if include_ai:
+        raise UploadRejected(
+            "AI analysis needs the in-memory engine and is unavailable for "
+            "streamed datasets. Audit a smaller file or run LeakLens locally "
+            "with --stream never.",
+            422,
+            "stream_unsupported",
+        )
+    started = time.perf_counter()
+    try:
+        result = audit_large(
+            path,
+            target,
+            budget,
+            test_path=test_path,
+            time_col=time_col,
+            group_col=group_col,
+            threshold=threshold,
+            token=token,
+            progress=progress,
+        )
+    except ScaleError as exc:
+        raise _scale_rejection(exc) from None
+    sections = _scan_sections(result.findings)
+    skipped = dict(result.skipped)
+    impact = None
+    if test_path is not None:
+        skipped["dataset_impact"] = (
+            "the streaming engine compares digests instead of materialising "
+            "train and held-out frames"
+        )
+    payload = {
+        "$schema": REPORT_SCHEMA_URL,
+        "live": True,
+        "engine": "leaklens.scale",
+        "version": __version__,
+        "trust_score": sections.trust_score,
+        "findings": sections.findings,
+        "counts": sections.counts,
+        "audit": result.audit,
+        "missingness": result.missingness.to_dict(),
+        "impact": impact,
+        "skipped": skipped,
+        "scale": result.summary,
+        "summary": {
+            "file": Path(path).name,
+            "target": target,
+            "threshold": threshold,
+            "rows": result.summary["rows"],
+            "columns": result.summary["columns"],
+            "test_rows": result.summary.get("test_rows"),
+            "time_column": time_col,
+            "group_column": group_col,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+        },
+        "limits": budget.public_dict(),
+        "report_filename": "leaklens-report.html",
+    }
+    payload.update(
+        _graph_payload(
+            result.findings,
+            baseline=None,
+            include_snapshot=False,
+            include_intelligence=include_intelligence,
+            context=snapshot_context(
+                mode="dataset",
+                target=target,
+                test=test_path is not None,
+                group=group_col or "",
+                time=time_col or "",
+                threshold=threshold,
+            ),
+        )
+    )
+    payload["report_html"] = render(
+        {
+            "trust_score": payload["trust_score"],
+            "findings": payload["findings"],
+            "audit": result.audit,
+            "impact": impact,
+            "intelligence": payload.get("intelligence"),
+        },
+        title=f"LeakLens report - {Path(path).name}",
     )
     return payload
 

@@ -887,9 +887,12 @@ function watchDataset() {
     if (status.state === "queued" || status.state === "auditing") {
       $("ds-notice").textContent = "Auditing " + status.request.file +
         " (target " + status.request.target + ")..." +
+        (status.rows ? " " + status.rows.toLocaleString() + " rows read." : "") +
         (status.state === "queued"
           ? " queued: cancellation is still available."
-          : " the engine is running; it cannot be interrupted.");
+          : status.engine === "leaklens.scale"
+            ? " streaming: cancellation stops at the next chunk."
+            : " the in-memory engine is running; it cannot be interrupted.");
     }
   });
   source.addEventListener("failure", (event) => {
@@ -1032,7 +1035,8 @@ function datasetSidebar(data) {
   const impact = data.impact;
   if (!impact) {
     $("ds-impact").replaceChildren(el("p", {class: "empty",
-      text: "Add a held-out dataset to measure train/test impact."}));
+      text: (data.skipped && data.skipped.dataset_impact) ||
+        "Add a held-out dataset to measure train/test impact."}));
   } else {
     kvRows($("ds-impact"), [
       ["train rows", impact.train_rows], ["held-out rows", impact.test_rows],
@@ -1139,6 +1143,11 @@ $("ds-cancel").addEventListener("click", async () => {
   try {
     const status = await api("/api/datasets/" + ds.id + "/cancel", {method: "POST"});
     dsState(status.state);
+    if (status.state === "auditing") {
+      $("ds-notice").textContent =
+        "Cancelling at the next chunk; the temp workspace is removed first.";
+      return;
+    }
     $("ds-notice").textContent = "Audit cancelled before the engine started.";
     dsBusy(false);
   } catch (error) {

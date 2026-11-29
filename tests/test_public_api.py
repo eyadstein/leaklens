@@ -19,6 +19,8 @@ from leaklens.public_api import (
     MAX_GRAPH_SNAPSHOT_BYTES,
     MAX_SOURCE_BYTES,
     PAGES_ORIGIN,
+    STREAMING_FORMATS,
+    STREAMING_MAX_BYTES,
     BodyLimitMiddleware,
     PublicSettings,
     ScanBusy,
@@ -142,6 +144,21 @@ def test_capabilities_describe_real_limits_and_formats(client):
     assert by_extension[".csv"]["enabled"] is True
     assert by_extension[".xlsx"]["configured"] is False
     assert "never retained" in payload["privacy"]
+
+
+def test_capabilities_keep_public_limits_and_advertise_streaming(client):
+    limits = client.get("/capabilities").json()["limits"]
+    # The public upload path is unchanged and still conservative.
+    assert limits["max_bytes"] == 64 * 1024
+    assert limits["max_rows"] == 50
+    assert limits["engine"] == "leaklens.python"
+    streaming = limits["streaming"]
+    assert streaming["engine"] == "leaklens.scale"
+    assert streaming["scope"] == "local workspace"
+    assert streaming["public_uploads"] is False
+    assert streaming["max_bytes"] == STREAMING_MAX_BYTES
+    assert streaming["formats"] == list(STREAMING_FORMATS)
+    assert "csv" in streaming["formats"] and "parquet" in streaming["formats"]
 
 
 def test_legacy_predict_endpoint_is_not_exposed(client):

@@ -1020,6 +1020,7 @@ def audit_large(
             "duration_ms": int((time.monotonic() - started) * 1000),
             "temp_bytes": peak,
             "sample_rows": {"single_feature_leaks": len(train_result.sample)},
+            "test_rows": test_result.rows if test_result is not None else None,
             "budget": budget.public_dict(),
         }
         return ScaleAudit(
