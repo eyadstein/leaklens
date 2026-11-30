@@ -201,6 +201,8 @@ STARTER_CONFIG = """# LeakLens settings for this project.
 # max_total_mb = 2048       # --max-total-mb: combined limit across files
 # max_rows = 25000000       # --max-rows
 # max_columns = 500         # --max-columns
+# max_field_mb = 1          # --max-field-mb: largest accepted field
+# max_record_mb = 8         # --max-record-mb: largest accepted logical record
 # memory_mb = 512           # --memory-mb: sort/merge working memory
 # temp_mb = 4096            # --temp-mb: temporary disk budget
 # timeout = 1800            # --timeout: wall-clock budget in seconds
@@ -1051,6 +1053,20 @@ def main(argv=None) -> int:
         help="streaming column limit (default: 500)",
     )
     p.add_argument(
+        "--max-field-mb",
+        type=int,
+        default=None,
+        metavar="INT",
+        help="largest field a streaming audit accepts, in MiB (default: 1)",
+    )
+    p.add_argument(
+        "--max-record-mb",
+        type=int,
+        default=None,
+        metavar="INT",
+        help="largest logical record a streaming audit accepts, in MiB (default: 8)",
+    )
+    p.add_argument(
         "--memory-mb",
         type=int,
         default=None,
@@ -1345,6 +1361,8 @@ def main(argv=None) -> int:
         "max_total_bytes": None if a.max_total_mb is None else a.max_total_mb * MIB,
         "max_rows": a.max_rows,
         "max_columns": a.max_columns,
+        "max_field_bytes": None if a.max_field_mb is None else a.max_field_mb * MIB,
+        "max_record_bytes": None if a.max_record_mb is None else a.max_record_mb * MIB,
         "memory_bytes": None if a.memory_mb is None else a.memory_mb * MIB,
         "temp_bytes": None if a.temp_mb is None else a.temp_mb * MIB,
         "timeout_seconds": a.timeout,

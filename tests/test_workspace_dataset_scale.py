@@ -211,3 +211,55 @@ def test_workspace_budget_reads_its_environment(monkeypatch, name, value, expect
         "LEAKLENS_WORKSPACE_TIMEOUT_SECONDS": "timeout_seconds",
     }[name]
     assert getattr(budget, field) == expected
+
+
+def _blocking_audit(started):
+    """A fake audit that runs until cancelled, so the slot is genuinely held."""
+
+    def slow_audit(path, target, budget, *, token=None, progress=None, **kwargs):
+        started.set()
+        while not token.cancelled:
+            time.sleep(0.005)
+        token.check()
+
+    return slow_audit
+
+
+def test_a_second_large_job_is_refused_while_one_runs(tmp_path, monkeypatch):
+    _write_large(tmp_path)
+    started = threading.Event()
+    monkeypatch.setattr("leaklens.scale.audit.audit_large", _blocking_audit(started))
+    monkeypatch.setattr(workspace, "workspace_budget", lambda: _budget(tmp_path))
+    client = _client(tmp_path)
+
+    first = _start(client)
+    assert started.wait(15)
+    second = client.post(
+        "/api/datasets", json={"path": "train.csv", "target": "target"}
+    )
+    assert second.status_code == 409, second.text
+    assert "already running" in second.json()["detail"]
+
+    assert client.post(f"/api/datasets/{first}/cancel").status_code == 200
+    assert _wait_dataset(client, first)["state"] == "cancelled"
+    # The slot is released, so a fresh job can start.
+    third = _start(client)
+    assert client.post(f"/api/datasets/{third}/cancel").status_code == 200
+    assert _wait_dataset(client, third)["state"] == "cancelled"
+
+
+def test_duplicate_cancellation_is_safe(tmp_path, monkeypatch):
+    _write_large(tmp_path)
+    started = threading.Event()
+    monkeypatch.setattr("leaklens.scale.audit.audit_large", _blocking_audit(started))
+    monkeypatch.setattr(workspace, "workspace_budget", lambda: _budget(tmp_path))
+    client = _client(tmp_path)
+
+    dataset_id = _start(client)
+    assert started.wait(15)
+    assert client.post(f"/api/datasets/{dataset_id}/cancel").status_code == 200
+    # A duplicate cancel either re-signals the running audit or reports that it
+    # has already stopped; neither may crash or lose the job state.
+    assert client.post(f"/api/datasets/{dataset_id}/cancel").status_code in (200, 409)
+    assert _wait_dataset(client, dataset_id)["state"] == "cancelled"
+    assert client.post(f"/api/datasets/{dataset_id}/cancel").status_code == 409

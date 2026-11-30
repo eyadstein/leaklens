@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from .budget import (
@@ -30,6 +31,19 @@ from .budget import (
 )
 
 MIB = 1024 * 1024
+_SCAN_BLOCK = 1024 * 1024
+_QUOTE = 34
+_NEWLINE = 10
+_QUOTE_RUN_CAP = 4096
+
+
+@dataclass(frozen=True)
+class RecordLimits:
+    """Largest field and logical record measured by :func:`scan_record_limits`."""
+
+    field_bytes: int = 0
+    record_bytes: int = 0
+
 
 STREAMABLE_SUFFIXES = frozenset(
     {".csv", ".tsv", ".txt", ".jsonl", ".ndjson", ".parquet"}
@@ -51,6 +65,8 @@ class Schema:
     byte_count: int = 0
     # Non-null target rows, needed to reproduce pandas' sample positions.
     target_rows: int = 0
+    # Largest logical record measured before parsing; 0 means "not measured".
+    max_record_bytes: int = 0
 
     @property
     def column_count(self) -> int:
@@ -215,6 +231,166 @@ def _validate_columns(columns: list[str], budget: ResourceBudget, path: Path) ->
         )
 
 
+def _quote_toggles(block: np.ndarray) -> np.ndarray:
+    """One toggle at the last quote of every odd-length quote run.
+
+    ``""`` inside a quoted field is an escaped quote (two quotes, no state
+    change); a run of three is an escaped quote plus a real toggle.  Runs never
+    span blocks because :func:`scan_record_limits` extends a block that ends on
+    a quote.
+    """
+    quote = block == _QUOTE
+    if not quote.any():
+        return np.zeros(block.size, dtype=np.uint8)
+    previous = np.empty_like(quote)
+    previous[0] = False
+    previous[1:] = quote[:-1]
+    starts = quote & ~previous
+    run_index = np.cumsum(starts) - 1
+    counts = np.bincount(run_index[quote])
+    following = np.empty_like(quote)
+    following[:-1] = quote[1:]
+    following[-1] = False
+    last = quote & ~following
+    toggles = np.zeros(block.size, dtype=np.uint8)
+    toggles[last] = (counts % 2).astype(np.uint8)[run_index[last]]
+    return toggles
+
+
+def scan_record_limits(
+    path: Path,
+    budget: ResourceBudget,
+    token: CancelToken | None = None,
+    deadline: Deadline | None = None,
+) -> RecordLimits:
+    """Measure the largest field and logical record before pandas parses.
+
+    CSV quoting is respected, so a delimiter or newline inside a quoted field
+    does not split it, and a field that spans physical lines is measured as one
+    record.  JSON Lines has no quoted newlines, so each physical line is one
+    record and the field cap does not apply.  Parquet is columnar and is not
+    scanned; its values are already bounded by the chunk budget.
+    """
+    path = Path(path)
+    ext = suffix(path)
+    # This is the first module to read the file, so a missing input must be an
+    # input error here, not the OSError -> disk translation of the entry points.
+    if not path.is_file():
+        raise ScaleError("input", f"{path.name} was not found or is not a file")
+    size = path.stat().st_size
+    # The per-file cap belongs here too; probe repeats the check for callers
+    # that skip the record scan.
+    if size > budget.max_bytes:
+        raise ScaleError(
+            "input",
+            f"{path.name} is {size / MIB:.1f} MiB, larger than the "
+            f"{budget.max_bytes / MIB:.1f} MiB per-file limit",
+        )
+    if ext == ".parquet":
+        return RecordLimits()
+    json_lines = ext in {".jsonl", ".ndjson"}
+    delimiter = ord("\t") if ext == ".tsv" else ord(",")
+    max_field = 0
+    max_record = 0
+    field_carry = 0
+    record_carry = 0
+    state = 0
+    consumed = 0
+    with open(path, "rb") as handle:
+        while True:
+            if token is not None:
+                token.check()
+            if deadline is not None:
+                deadline.check()
+            block = handle.read(_SCAN_BLOCK)
+            if not block:
+                break
+            if not json_lines and block.endswith(b'"'):
+                extra = b""
+                while block.endswith(b'"') and len(extra) < _QUOTE_RUN_CAP:
+                    more = handle.read(1)
+                    if not more:
+                        break
+                    extra += more
+                if block.endswith(b'"') and len(extra) >= _QUOTE_RUN_CAP:
+                    raise ScaleError(
+                        "input",
+                        f"{path.name}: a field contains an implausible run of "
+                        "quote characters",
+                    )
+                block += extra
+            array = np.frombuffer(block, dtype=np.uint8)
+            if json_lines:
+                newlines = np.flatnonzero(array == _NEWLINE)
+                if newlines.size:
+                    first = record_carry + int(newlines[0])
+                    gaps = np.diff(newlines) - 1 if newlines.size > 1 else None
+                    max_record = max(
+                        max_record,
+                        first,
+                        int(gaps.max()) if gaps is not None else 0,
+                    )
+                    record_carry = array.size - int(newlines[-1]) - 1
+                else:
+                    record_carry += array.size
+                max_record = max(max_record, record_carry)
+            else:
+                toggles = _quote_toggles(array)
+                parity = (np.cumsum(toggles, dtype=np.int64) + state) & 1
+                boundaries = np.flatnonzero(
+                    ((array == delimiter) | (array == _NEWLINE)) & (parity == 0)
+                )
+                if boundaries.size:
+                    first = field_carry + int(boundaries[0])
+                    gaps = np.diff(boundaries) - 1 if boundaries.size > 1 else None
+                    max_field = max(
+                        max_field,
+                        first,
+                        int(gaps.max()) if gaps is not None else 0,
+                    )
+                    field_carry = array.size - int(boundaries[-1]) - 1
+                else:
+                    field_carry += array.size
+                max_field = max(max_field, field_carry)
+                newlines = np.flatnonzero((array == _NEWLINE) & (parity == 0))
+                if newlines.size:
+                    first = record_carry + int(newlines[0])
+                    gaps = np.diff(newlines) - 1 if newlines.size > 1 else None
+                    max_record = max(
+                        max_record,
+                        first,
+                        int(gaps.max()) if gaps is not None else 0,
+                    )
+                    record_carry = array.size - int(newlines[-1]) - 1
+                else:
+                    record_carry += array.size
+                max_record = max(max_record, record_carry)
+                state = int(parity[-1]) if parity.size else state
+            consumed += array.size
+            if max_field > budget.max_field_bytes:
+                raise ScaleError(
+                    "input",
+                    f"{path.name}: a field is larger than the "
+                    f"{budget.max_field_bytes / MIB:g} MiB field limit (before "
+                    f"byte {consumed:,}); raise --max-field-mb or fix the record",
+                )
+            if max_record > budget.max_record_bytes:
+                raise ScaleError(
+                    "input",
+                    f"{path.name}: a record is larger than the "
+                    f"{budget.max_record_bytes / MIB:g} MiB record limit (before "
+                    f"byte {consumed:,}); raise --max-record-mb or fix the record",
+                )
+    if max_record > budget.memory_bytes:
+        raise ScaleError(
+            "memory",
+            f"{path.name}: a single record is {max_record / MIB:.1f} MiB, larger "
+            f"than the {budget.memory_bytes / MIB:.0f} MiB memory budget; raise "
+            "--memory-mb or fix the record",
+        )
+    return RecordLimits(field_bytes=max_field, record_bytes=max_record)
+
+
 def probe(
     path: Path,
     budget: ResourceBudget,
@@ -222,6 +398,7 @@ def probe(
     deadline: Deadline | None = None,
     *,
     target: str | None = None,
+    record_bytes: int = 0,
 ) -> Schema:
     """One bounded pass resolving dtypes and counting rows.
 
@@ -280,6 +457,7 @@ def probe(
         rows=rows,
         byte_count=size,
         target_rows=target_rows,
+        max_record_bytes=record_bytes,
     )
 
 
@@ -302,6 +480,12 @@ def iter_chunks(
         budget.chunk_rows,
         max(1_000, budget.memory_bytes // (32 * max(schema.column_count, 1))),
     )
+    if schema.max_record_bytes > 0:
+        # A measured record size is the tightest bound: one chunk of these
+        # records must still fit the working-memory budget.
+        chunk_rows = min(
+            chunk_rows, max(1, budget.memory_bytes // schema.max_record_bytes)
+        )
     for chunk in _read_chunks(path, ext, chunk_rows, schema.delimiter):
         if token is not None:
             token.check()

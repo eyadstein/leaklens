@@ -50,7 +50,8 @@ def test_workspace_is_private_and_cleanup_runs_on_error():
     budget = ResourceBudget()
     with pytest.raises(ScaleError), TempWorkspace(budget) as workspace:
         (workspace.path / "data.bin").write_bytes(b"x")
-        assert workspace.measure() == 1
+        assert workspace.measure() >= 1
+        assert (workspace.path / ".leaklens-job").is_file()
         raise ScaleError("time", "stop")
     assert not workspace.path.exists()
 
@@ -150,4 +151,129 @@ def test_public_dict_has_no_paths():
     payload = ResourceBudget(temp_dir=Path("C:/somewhere")).public_dict()
     assert "temp_dir" not in payload
     assert payload["chunk_rows"] >= 100_000
+    assert payload["max_field_bytes"] == 1024 * 1024
+    assert payload["max_record_bytes"] == 8 * 1024 * 1024
     np.testing.assert_equal(sorted(payload), sorted(ResourceBudget().public_dict()))
+
+
+def test_record_limits_are_validated():
+    with pytest.raises(ScaleError) as exc:
+        ResourceBudget(max_field_bytes=2048, max_record_bytes=1024)
+    assert exc.value.kind == "input"
+    with pytest.raises(ScaleError):
+        ResourceBudget(max_record_bytes=1024**3 + 1)
+    with pytest.raises(ScaleError):
+        ResourceBudget(max_field_bytes=10)
+
+
+def test_env_parses_field_and_record_caps():
+    budget = ResourceBudget.from_env(
+        {
+            "LEAKLENS_SCALE_MAX_FIELD_MB": "2",
+            "LEAKLENS_SCALE_MAX_RECORD_MB": "16",
+        }
+    )
+    assert budget.max_field_bytes == 2 * 1024 * 1024
+    assert budget.max_record_bytes == 16 * 1024 * 1024
+
+
+def test_workspace_names_cannot_escape_the_private_directory():
+    with TempWorkspace(ResourceBudget()) as workspace:
+        assert workspace.file("rows").parent == workspace.path
+        for name in ("", ".", "..", "../escape", "a/b", "a\\b", "C:evil"):
+            with pytest.raises(ScaleError) as exc:
+                workspace.file(name)
+            assert exc.value.kind == "disk"
+
+
+def test_workspace_cleanup_is_idempotent():
+    workspace = TempWorkspace(ResourceBudget())
+    workspace.cleanup()
+    workspace.cleanup()
+    assert not workspace.path.exists()
+
+
+def test_workspace_reports_an_invalid_temp_dir_as_a_disk_error(tmp_path):
+    blocker = tmp_path / "file-not-a-dir"
+    blocker.write_text("x", encoding="utf-8")
+    with pytest.raises(ScaleError) as exc:
+        TempWorkspace(ResourceBudget(temp_dir=blocker))
+    assert exc.value.kind == "disk"
+
+
+def test_sweep_stale_only_removes_old_marked_directories(tmp_path):
+    import os
+    import time
+
+    from leaklens.scale.budget import MARKER, sweep_stale
+
+    old = tmp_path / "leaklens-scale-old"
+    old.mkdir()
+    (old / MARKER).write_text("leaklens-scale", encoding="utf-8")
+    stamp = time.time() - 2 * 86_400
+    os.utime(old / MARKER, (stamp, stamp))
+    fresh = tmp_path / "leaklens-scale-fresh"
+    fresh.mkdir()
+    (fresh / MARKER).write_text("leaklens-scale", encoding="utf-8")
+    foreign = tmp_path / "leaklens-scale-foreign"
+    foreign.mkdir()
+    (foreign / MARKER).write_text("not ours", encoding="utf-8")
+    os.utime(foreign / MARKER, (stamp, stamp))
+
+    assert sweep_stale(tmp_path) == 1
+    assert not old.exists()
+    assert fresh.exists()
+    assert foreign.exists()
+
+
+def test_a_custom_temp_root_is_swept_on_first_use(tmp_path):
+    import os
+    import time
+
+    from leaklens.scale.budget import MARKER
+
+    root = tmp_path / "scratch"
+    root.mkdir()
+    stale = root / "leaklens-scale-crashed"
+    stale.mkdir()
+    (stale / MARKER).write_text("leaklens-scale", encoding="utf-8")
+    stamp = time.time() - 2 * 86_400
+    os.utime(stale / MARKER, (stamp, stamp))
+
+    with TempWorkspace(ResourceBudget().replaced(temp_dir=root)) as workspace:
+        assert workspace.path.parent == root
+        assert not stale.exists()
+        assert workspace.path.exists()
+
+
+def test_disk_errors_keep_the_closed_vocabulary():
+    import errno
+
+    from leaklens.scale.budget import disk_error
+
+    full = disk_error(OSError(errno.ENOSPC, "no space"))
+    assert full.kind == "disk"
+    assert "disk space" in full.message
+    denied = disk_error(OSError(errno.EACCES, "denied"))
+    assert denied.kind == "disk"
+    assert "not writable" in denied.message
+    assert "cell" not in full.message
+
+
+def test_preflight_memory_refuses_more_than_three_quarters(monkeypatch):
+    from leaklens.scale.budget import preflight_memory
+
+    monkeypatch.setattr(
+        "leaklens.scale.budget.total_memory_bytes", lambda: 1024 * 1024 * 1024
+    )
+    preflight_memory(ResourceBudget(memory_bytes=512 * 1024 * 1024))
+    with pytest.raises(ScaleError) as exc:
+        preflight_memory(ResourceBudget(memory_bytes=1024 * 1024 * 1024))
+    assert exc.value.kind == "memory"
+
+
+def test_total_memory_bytes_is_positive_when_reported():
+    from leaklens.scale.budget import total_memory_bytes
+
+    total = total_memory_bytes()
+    assert total is None or total > 0

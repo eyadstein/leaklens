@@ -450,6 +450,7 @@ def run_case(args: argparse.Namespace) -> dict[str, Any]:
         memory_bytes=args.memory_mb * MIB,
         chunk_rows=args.chunk_rows,
         max_rows=args.max_rows,
+        timeout_seconds=args.timeout,
         temp_dir=Path(args.temp_dir) if args.temp_dir else None,
     )
     last = {"at": 0.0}
@@ -475,6 +476,7 @@ def run_case(args: argparse.Namespace) -> dict[str, Any]:
             "chunk_rows": budget.chunk_rows,
             "max_rows": budget.max_rows,
             "temp_bytes": budget.temp_bytes,
+            "timeout_seconds": budget.timeout_seconds,
         },
     }
     if args.engine == "memory":
@@ -566,6 +568,7 @@ def _case_main(argv: list[str]) -> int:
     parser.add_argument("--memory-mb", type=int, default=512)
     parser.add_argument("--chunk-rows", type=int, default=100_000)
     parser.add_argument("--max-rows", type=int, default=25_000_000)
+    parser.add_argument("--timeout", type=float, default=1_800.0)
     parser.add_argument("--temp-dir")
     parser.add_argument("--progress", action="store_true")
     args = parser.parse_args(argv)
@@ -633,6 +636,7 @@ def _spawn_case(
     engine: str,
     memory_mb: int,
     chunk_rows: int,
+    timeout_s: float,
     temp_dir: Path,
     limit_mb: int,
     progress: bool,
@@ -651,6 +655,8 @@ def _spawn_case(
         str(memory_mb),
         "--chunk-rows",
         str(chunk_rows),
+        "--timeout",
+        str(timeout_s),
         "--temp-dir",
         str(temp_dir),
     ]
@@ -704,6 +710,7 @@ def _parity(script: Path, dataset: Path, args) -> dict[str, Any]:
         "time_col": None,
         "memory_mb": args.memory_mb,
         "chunk_rows": args.chunk_rows,
+        "timeout_s": args.timeout,
         "temp_dir": args.temp_dir,
         "limit_mb": args.limit_mb,
         "progress": False,
@@ -782,6 +789,12 @@ def _suite_main(argv: list[str]) -> int:
     parser.add_argument("--target", default="target")
     parser.add_argument("--memory-mb", type=int, default=512)
     parser.add_argument("--chunk-rows", type=int, default=100_000)
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=1_800.0,
+        help="wall-clock budget per case (default 1800 s, the engine default)",
+    )
     parser.add_argument("--limit-mb", type=int, default=8192)
     parser.add_argument("--seed", type=int, default=20261129)
     parser.add_argument("--keep-inputs", action="store_true")
@@ -849,6 +862,7 @@ def _suite_main(argv: list[str]) -> int:
             engine="scale",
             memory_mb=args.memory_mb,
             chunk_rows=args.chunk_rows,
+            timeout_s=args.timeout,
             temp_dir=args.temp_dir,
             limit_mb=args.limit_mb,
             progress=args.progress,
@@ -979,6 +993,179 @@ def _report_main(argv: list[str]) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# adversarial stress cases
+# --------------------------------------------------------------------------- #
+
+
+def _leftovers(directory: Path) -> int:
+    return len(list(directory.glob("leaklens-scale-*")))
+
+
+def _stress_cases(root: Path, seed: int) -> list[tuple[str, Path, dict[str, Any], str]]:
+    """(name, dataset, budget overrides, expected ScaleError kind)."""
+    data = root / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    cases: list[tuple[str, Path, dict[str, Any], str]] = []
+
+    good = data / "ok.csv"
+    if not good.exists():
+        write_case(good, "baseline", 2 * MIB, seed)
+    cases.append(("baseline", good, {}, "ok"))
+
+    long_field = data / "long-field.csv"
+    long_field.write_text(
+        "uid,blob,target\n" + "".join(f"u{i},{'x' * (2 * MIB)},0\n" for i in range(3)),
+        encoding="utf-8",
+    )
+    cases.append(("long_field", long_field, {}, "input"))
+
+    long_record = data / "long-record.csv"
+    width = 200
+    header = ",".join(["uid"] + [f"c{i}" for i in range(width)] + ["target"])
+    row = ",".join(["u"] + ["y" * 65536] * width + ["0"])
+    long_record.write_text(
+        header + "\n" + "\n".join([row] * 3) + "\n", encoding="utf-8"
+    )
+    cases.append(("long_record", long_record, {}, "input"))
+
+    bad_delimiter = data / "semicolon.csv"
+    bad_delimiter.write_text("a;b;target\n1;2;0\n", encoding="utf-8")
+    cases.append(("bad_delimiter", bad_delimiter, {}, "format"))
+
+    gzip = data / "gzipped.csv.gz"
+    import gzip as gzip_module
+
+    with gzip_module.open(gzip, "wb") as handle:
+        handle.write(b"a,b,target\n1,2,0\n")
+    cases.append(("gzip", gzip, {}, "format"))
+
+    malformed = data / "malformed.csv"
+    malformed.write_text('a,b,target\n"unterminated,2,0\n', encoding="utf-8")
+    cases.append(("malformed", malformed, {}, "parse"))
+
+    cases.append(
+        (
+            "budget_under_planned_temp",
+            good,
+            {"temp_bytes": 64 * MIB},
+            "disk",
+        )
+    )
+    return cases
+
+
+def _stress_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="bench_large.py stress")
+    parser.add_argument("--out", default=None)
+    parser.add_argument("--target", default="target")
+    parser.add_argument("--seed", type=int, default=20261129)
+    args = parser.parse_args(argv)
+
+    from leaklens.scale import CancelToken, ScaleError, audit_large
+    from leaklens.scale.budget import ResourceBudget
+
+    root = (
+        Path(args.out)
+        if args.out
+        else Path(tempfile.gettempdir()) / "leaklens-phase21b" / "stress"
+    )
+    root.mkdir(parents=True, exist_ok=True)
+    temp_dir = root / "tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    cases = _stress_cases(root, args.seed)
+    results: list[dict[str, Any]] = []
+
+    for name, path, overrides, expected in cases:
+        budget = ResourceBudget().replaced(
+            memory_bytes=32 * MIB, chunk_rows=5_000, temp_dir=temp_dir, **overrides
+        )
+        before = _leftovers(temp_dir)
+        started = time.monotonic()
+        outcome = "ok"
+        message = ""
+        try:
+            audit_large(path, args.target, budget)
+        except ScaleError as error:
+            outcome, message = error.kind, error.message
+        except Exception as error:  # noqa: BLE001 - the stress run must record it
+            outcome, message = "exception", f"{type(error).__name__}: {error}"
+        after = _leftovers(temp_dir)
+        results.append(
+            {
+                "case": name,
+                "path": path.name,
+                "input_bytes": path.stat().st_size,
+                "expected": expected,
+                "outcome": outcome,
+                "ok": outcome == expected,
+                "cleanup_clean": after == before,
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "message": message[:200],
+            }
+        )
+        print(
+            f"{name}: {outcome} (expected {expected}) "
+            f"clean={after == before} {results[-1]['duration_ms']}ms",
+            flush=True,
+        )
+
+    # Cancellation during a real ingest, then confirm the workspace is gone.
+    cancel_path = root / "data" / "cancel.csv"
+    if not cancel_path.exists():
+        write_case(cancel_path, "baseline", 8 * MIB, args.seed)
+    token = CancelToken()
+    budget = ResourceBudget().replaced(
+        memory_bytes=32 * MIB, chunk_rows=100, temp_dir=temp_dir
+    )
+    before = _leftovers(temp_dir)
+
+    def cancel_after_first_chunk(rows: int, done: int) -> None:
+        token.cancel()
+
+    started = time.monotonic()
+    outcome = "ok"
+    try:
+        audit_large(
+            cancel_path,
+            args.target,
+            budget,
+            token=token,
+            progress=cancel_after_first_chunk,
+        )
+    except ScaleError as error:
+        outcome = error.kind
+    after = _leftovers(temp_dir)
+    results.append(
+        {
+            "case": "cancel_mid_ingest",
+            "path": cancel_path.name,
+            "input_bytes": cancel_path.stat().st_size,
+            "expected": "cancelled",
+            "outcome": outcome,
+            "ok": outcome == "cancelled",
+            "cleanup_clean": after == before,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "message": "",
+        }
+    )
+    print(
+        f"cancel_mid_ingest: {outcome} (expected cancelled) "
+        f"clean={after == before} {results[-1]['duration_ms']}ms",
+        flush=True,
+    )
+
+    payload = {
+        "system": _system_info(),
+        "cases": results,
+        "all_ok": all(item["ok"] and item["cleanup_clean"] for item in results),
+    }
+    target = root / "stress.json"
+    target.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
+    print(f"wrote {target}")
+    return 0 if payload["all_ok"] else 1
+
+
+# --------------------------------------------------------------------------- #
 # cli
 # --------------------------------------------------------------------------- #
 
@@ -1026,6 +1213,8 @@ def main(argv: list[str] | None = None) -> int:
         return _suite_main(rest)
     if command == "report":
         return _report_main(rest)
+    if command == "stress":
+        return _stress_main(rest)
     print(f"unknown command: {command}", file=sys.stderr)
     return 2
 

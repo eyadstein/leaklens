@@ -190,3 +190,152 @@ def test_temp_workspace_is_not_the_repository(tmp_path):
     with TempWorkspace(_budget()) as workspace:
         assert "leaklens-scale-" in workspace.path.name
         assert not str(workspace.path).startswith(str(tmp_path))
+
+
+def _scan(path, budget):
+    from leaklens.scale.inputs import scan_record_limits
+
+    return scan_record_limits(path, budget)
+
+
+def test_record_scan_refuses_an_oversized_file_before_reading_it(tmp_path):
+    csv = tmp_path / "big.csv"
+    csv.write_text("a,b\n" + "1,2\n" * 400_000, encoding="utf-8")
+    with pytest.raises(ScaleError) as exc:
+        _scan(csv, _budget(max_bytes=1024 * 1024, max_field_bytes=1024))
+    assert exc.value.kind == "input"
+    assert "per-file limit" in exc.value.message
+
+
+def test_a_missing_input_is_an_input_error_not_a_disk_error(tmp_path):
+    with pytest.raises(ScaleError) as exc:
+        _scan(tmp_path / "missing.csv", _budget())
+    assert exc.value.kind == "input"
+    assert "not found" in exc.value.message
+
+    folder = tmp_path / "folder.csv"
+    folder.mkdir()
+    with pytest.raises(ScaleError) as exc:
+        _scan(folder, _budget())
+    assert exc.value.kind == "input"
+
+
+def test_record_scan_ignores_quoted_delimiters_and_newlines(tmp_path):
+    csv = _write_csv(
+        tmp_path,
+        'a,b\n"x,y",1\n"line one\nline two",2\n',
+    )
+    limits = _scan(csv, _budget())
+    assert limits.field_bytes >= len('"line one\nline two"')
+    assert limits.record_bytes >= len('"line one\nline two",2')
+
+
+def test_record_scan_handles_doubled_quotes(tmp_path):
+    csv = tmp_path / "quotes.csv"
+    csv.write_bytes(b'a,b\n"he said ""hi""",1\n"plain",2\n')
+    limits = _scan(csv, _budget())
+    assert limits.field_bytes == len('"he said ""hi"""')
+    assert limits.record_bytes == len('"he said ""hi""",1')
+
+
+def test_record_scan_keeps_quote_runs_whole_across_blocks(tmp_path, monkeypatch):
+    from leaklens.scale import inputs
+
+    monkeypatch.setattr(inputs, "_SCAN_BLOCK", 9)
+    # The third field's quote run starts exactly on a 9-byte block boundary.
+    csv = tmp_path / "boundary.csv"
+    csv.write_bytes(b'a,b\n"x","""quoted"""\n')
+    limits = _scan(csv, _budget())
+    assert limits.field_bytes == len('"""quoted"""')
+    schema = probe(csv, _budget())
+    frame = pd.concat(list(iter_chunks(csv, schema, _budget())))
+    assert frame.iloc[0, 1] == '"quoted"'
+
+
+def test_record_scan_rejects_an_implausible_quote_run(tmp_path, monkeypatch):
+    from leaklens.scale import inputs
+
+    monkeypatch.setattr(inputs, "_SCAN_BLOCK", 8)
+    monkeypatch.setattr(inputs, "_QUOTE_RUN_CAP", 4)
+    csv = tmp_path / "many.csv"
+    csv.write_bytes(b"a,b\n" + b'"' * 16 + b"x\n")
+    with pytest.raises(ScaleError) as exc:
+        _scan(csv, _budget())
+    assert exc.value.kind == "input"
+    assert "quote" in exc.value.message
+
+
+def test_record_scan_counts_jsonl_records_without_a_field_cap(tmp_path):
+    long_value = "x" * 5000
+    line = '{"a": "' + long_value + '"}'
+    path = tmp_path / "data.jsonl"
+    path.write_text('{"a": 1}\n' + line + "\n", encoding="utf-8")
+    limits = _scan(path, _budget(max_field_bytes=1024, max_record_bytes=64 * 1024))
+    assert limits.record_bytes >= len(line)
+
+
+def test_record_scan_skips_parquet(tmp_path):
+    pytest.importorskip("pyarrow")
+    frame = pd.DataFrame({"a": range(3)})
+    path = tmp_path / "data.parquet"
+    frame.to_parquet(path, index=False)
+    assert _scan(path, _budget()).record_bytes == 0
+
+
+def test_record_scan_refuses_an_oversized_field_without_leaking_content(tmp_path):
+    marker = "S3CRET-CELL-CONTENT"  # noqa: S105 - test payload, not a credential
+    csv = _write_csv(tmp_path, f"a,b\n{marker}{'x' * 2000},1\n")
+    with pytest.raises(ScaleError) as exc:
+        _scan(csv, _budget(max_field_bytes=1024))
+    assert exc.value.kind == "input"
+    assert "field limit" in exc.value.message
+    assert marker not in exc.value.message
+
+
+def test_record_scan_refuses_an_oversized_record(tmp_path):
+    csv = _write_csv(tmp_path, "a,b\n" + ",".join(["x" * 100] * 30) + "\n")
+    with pytest.raises(ScaleError) as exc:
+        _scan(csv, _budget(max_field_bytes=1024, max_record_bytes=1024))
+    assert exc.value.kind == "input"
+    assert "record limit" in exc.value.message
+
+
+def test_record_scan_refuses_a_record_larger_than_memory(tmp_path):
+    # 33 MiB record: over the 32 MiB (minimum) working-memory budget.
+    body = b"a,b\n" + b"x" * (33 * 1024 * 1024) + b",1\n"
+    csv = tmp_path / "huge.csv"
+    csv.write_bytes(body)
+    with pytest.raises(ScaleError) as exc:
+        _scan(
+            csv,
+            _budget(
+                max_field_bytes=64 * 1024 * 1024,
+                max_record_bytes=64 * 1024 * 1024,
+                memory_bytes=32 * 1024 * 1024,
+            ),
+        )
+    assert exc.value.kind == "memory"
+
+
+def test_measured_record_size_shrinks_the_chunk(tmp_path):
+    rows = ["a,b"] + [f"{i},{'x' * 40}" for i in range(9)]
+    path = _write_csv(tmp_path, "\n".join(rows) + "\n")
+    limits = _scan(path, _budget())
+    schema = probe(
+        path,
+        _budget(memory_bytes=32 * 1024 * 1024, chunk_rows=100),
+        record_bytes=limits.record_bytes,
+    )
+    # 32 MiB / 41-byte records is far above 100 rows, so the row ceiling wins.
+    assert all(len(chunk) <= 100 for chunk in iter_chunks(path, schema, _budget()))
+
+    # A 16 MiB measured record caps the chunk at 32 MiB / 16 MiB = 2 rows.
+    wide = probe(
+        path,
+        _budget(memory_bytes=32 * 1024 * 1024, chunk_rows=100),
+        record_bytes=16 * 1024 * 1024,
+    )
+    chunks = list(
+        iter_chunks(path, wide, _budget(memory_bytes=32 * 1024 * 1024, chunk_rows=100))
+    )
+    assert max(len(chunk) for chunk in chunks) <= 2

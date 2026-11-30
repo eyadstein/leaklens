@@ -78,6 +78,8 @@ def test_starter_config_is_valid_toml(tmp_path):
         "max_total_mb",
         "max_rows",
         "max_columns",
+        "max_field_mb",
+        "max_record_mb",
         "memory_mb",
         "temp_mb",
         "timeout",

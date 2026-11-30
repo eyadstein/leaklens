@@ -233,6 +233,80 @@ def test_scale_config_error_exits_two(tmp_path, monkeypatch, capsys):
     assert "chunk_rows" in capsys.readouterr().err
 
 
+def test_field_and_record_flags_reach_the_budget(tmp_path, capsys):
+    path = _write(_frame(200), tmp_path)
+    code, payload, _ = _run(
+        capsys,
+        [
+            str(path),
+            "--target",
+            "target",
+            "--stream",
+            "always",
+            "--max-field-mb",
+            "2",
+            "--max-record-mb",
+            "16",
+            "--json",
+        ],
+    )
+    assert code in (0, 1)
+    budget = payload["scale"]["budget"]
+    assert budget["max_field_bytes"] == 2 * 1024 * 1024
+    assert budget["max_record_bytes"] == 16 * 1024 * 1024
+
+
+def test_field_and_record_config_reach_the_budget(tmp_path, monkeypatch, capsys):
+    (tmp_path / CONFIG_NAME).write_text(
+        '[scale]\nstream = "always"\nmax_field_mb = 3\nmax_record_mb = 12\n',
+        encoding="utf-8",
+    )
+    path = _write(_frame(200), tmp_path)
+    monkeypatch.chdir(tmp_path)
+    code, payload, _ = _run(capsys, [str(path), "--target", "target", "--json"])
+    assert code in (0, 1)
+    budget = payload["scale"]["budget"]
+    assert budget["max_field_bytes"] == 3 * 1024 * 1024
+    assert budget["max_record_bytes"] == 12 * 1024 * 1024
+
+
+def test_a_pathological_field_exits_two_without_dumping_the_cell(tmp_path, capsys):
+    marker = "CELL-CONTENT-MUST-NOT-APPEAR"
+    path = tmp_path / "long.csv"
+    path.write_text(
+        "uid,blob,target\nu," + marker + "x" * (1200 * 1024) + ",0\n",
+        encoding="utf-8",
+    )
+    code, _, err = _run(
+        capsys, [str(path), "--target", "target", "--stream", "always", "--json"]
+    )
+    assert code == 2
+    assert "field limit" in err
+    assert marker not in err
+
+
+def test_a_pathological_record_exits_two(tmp_path, capsys):
+    path = tmp_path / "wide.csv"
+    header = ",".join(["uid"] + [f"c{i}" for i in range(20)] + ["target"])
+    row = ",".join(["u"] + ["y" * 70000] * 20 + ["0"])
+    path.write_text(header + "\n" + row + "\n", encoding="utf-8")
+    code, _, err = _run(
+        capsys,
+        [
+            str(path),
+            "--target",
+            "target",
+            "--stream",
+            "always",
+            "--max-record-mb",
+            "1",
+            "--json",
+        ],
+    )
+    assert code == 2
+    assert "record limit" in err
+
+
 def test_unstreamable_test_file_keeps_the_in_memory_path(tmp_path, capsys):
     train = _write(_frame(2_000), tmp_path, "train.csv")
     test = tmp_path / "test.json"

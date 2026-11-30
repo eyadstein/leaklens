@@ -463,3 +463,77 @@ def test_describe_large_reports_limits_and_preview(tmp_path, rich_train):
     assert described["limits"]["chunk_rows"] == 53
     assert len(described["preview"]) == 5
     assert {item["name"] for item in described["columns"]} == set(rich_train.columns)
+
+
+def test_repeated_runs_are_deterministic(tmp_path, rich_train):
+    path = _write(rich_train, tmp_path / "train.csv")
+    first = audit_large(path, "target", _budget())
+    second = audit_large(path, "target", _budget())
+    assert _multiset(first.findings) == _multiset(second.findings)
+    assert _same(first.audit, second.audit)
+    assert _same(first.missingness.to_dict(), second.missingness.to_dict())
+    assert first.skipped == second.skipped
+
+
+def test_field_and_record_limits_are_enforced_before_parsing(tmp_path):
+    path = tmp_path / "train.csv"
+    path.write_text(
+        "uid,blob,target\n" + "".join(f"u{i},{'x' * 2000},0\n" for i in range(30)),
+        encoding="utf-8",
+    )
+    with pytest.raises(ScaleError) as exc:
+        audit_large(path, "target", _budget(max_field_bytes=1024))
+    assert exc.value.kind == "input" and "field limit" in exc.value.message
+    with pytest.raises(ScaleError) as exc:
+        describe_large(path, _budget(max_field_bytes=1024))
+    assert exc.value.kind == "input" and "field limit" in exc.value.message
+
+    wide = tmp_path / "wide.csv"
+    header = ",".join(["uid"] + [f"c{i}" for i in range(60)] + ["target"])
+    row = ",".join(["u"] + ["x" * 100] * 60 + ["0"])
+    wide.write_text(header + "\n" + "\n".join([row] * 20) + "\n", encoding="utf-8")
+    with pytest.raises(ScaleError) as exc:
+        audit_large(
+            wide,
+            "target",
+            _budget(max_field_bytes=4096, max_record_bytes=4096),
+        )
+    assert exc.value.kind == "input" and "record limit" in exc.value.message
+
+
+def test_memory_and_disk_failures_keep_the_resource_vocabulary(
+    tmp_path, rich_train, monkeypatch
+):
+    path = _write(rich_train, tmp_path / "train.csv")
+
+    def boom(*args, **kwargs):
+        raise MemoryError
+
+    monkeypatch.setattr("leaklens.scale.audit.probe", boom)
+    with pytest.raises(ScaleError) as exc:
+        audit_large(path, "target", _budget())
+    assert exc.value.kind == "memory"
+    with pytest.raises(ScaleError) as exc:
+        describe_large(path, _budget())
+    assert exc.value.kind == "memory"
+
+    import errno
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "no space left")
+
+    monkeypatch.setattr("leaklens.scale.audit.probe", full)
+    with pytest.raises(ScaleError) as exc:
+        audit_large(path, "target", _budget())
+    assert exc.value.kind == "disk" and "disk space" in exc.value.message
+
+
+def test_memory_admission_refuses_a_budget_per_machine(
+    tmp_path, rich_train, monkeypatch
+):
+    path = _write(rich_train, tmp_path / "train.csv")
+    monkeypatch.setattr("leaklens.scale.budget.total_memory_bytes", lambda: 40 * MIB)
+    with pytest.raises(ScaleError) as exc:
+        audit_large(path, "target", _budget())
+    assert exc.value.kind == "memory"
+    assert "three quarters" in exc.value.message

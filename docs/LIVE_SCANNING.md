@@ -368,14 +368,85 @@ input is larger than the in-memory limit, `leaklens.scale` ingests it in
 chunks, writes fixed-width digest files to a private temp directory, and runs
 the same detector builders and the same `leakage.score()` as the in-memory
 path. The default budget is 1 GiB per file, 2 GiB combined, 25 M rows, 500
-columns, 512 MiB of sort/merge memory, 4 GiB of temp disk and 1,800 s; every
-value is a CLI flag and a `[scale]` key. See
-[CONFIGURATION.md](CONFIGURATION.md#scale) and [WORKSPACE.md](WORKSPACE.md).
+columns, 1 MiB per field, 8 MiB per logical record, 512 MiB of sort/merge
+memory, 4 GiB of temp disk and 1,800 s; every value is a CLI flag and a
+`[scale]` key. See [CONFIGURATION.md](CONFIGURATION.md#scale) and
+[WORKSPACE.md](WORKSPACE.md).
 
-`GET /capabilities` advertises this additively under `limits.streaming`:
-`{"engine": "leaklens.scale", "scope": "local workspace", "public_uploads":
-false, "formats": [...], "max_bytes": 1073741824}`. A client must not read that
-as an upload limit; the public upload path enforces `limits.max_bytes`.
+The five capabilities are separate, and only the first four apply to a local
+workspace or the CLI:
+
+1. **Accept a 1 GiB input** - yes, when it is CSV, TSV, JSON Lines or Parquet
+   and inside the byte, row, column, field and record limits.
+2. **Audit it with a specific detector** - the streaming engine covers the
+   data detectors it reimplements; `--arena`, `--drift`, `--ai` and graph
+   impact with a held-out split need a materialised frame and refuse.
+3. **Audit multiple files with a combined 1 GiB size** - yes, with
+   `--max-total-mb` (2 GiB by default) checked across the pair.
+4. **Do it under a defined resource budget** - yes, within the limits below;
+   the wall clock and temp disk are enforced, memory is a bounded working set
+   plus an admission check, not an OS hard cap.
+5. **Expose it through the public API** - **no**. `streaming.public_uploads`
+   is `false` and this phase does not change it.
+
+#### What is enforced, and how
+
+| Limit | Mechanism | Scope |
+|---|---|---|
+| Per-file bytes, combined bytes | `stat()` before the first read | hard |
+| Rows, columns | counted during the bounded probe | hard |
+| Field and logical record bytes | one streaming byte scan, quote-aware | hard, before parsing |
+| Chunk size | shrinks to the memory budget and the measured record | hard |
+| Temp disk | planned before ingest, measured at stage boundaries | hard; `ENOSPC` becomes `disk` |
+| Wall clock | `time.monotonic()` deadline between chunks and blocks | hard |
+| Concurrency | one activity slot per workspace process | hard (409) |
+| Working memory | block size fixed by `--memory-mb`; budget > 3/4 RAM refused | bounded + admission, not an OS cap |
+
+Errors name the violated limit and the file, never a cell value. A refused
+audit returns no partial result, and the CLI exits 2 (130 for cancellation).
+
+#### Temporary files, cancellation and recovery
+
+Each audit gets its own `leaklens-scale-*` directory under
+`--temp-dir`/the OS temp root, mode 0700 on POSIX, with an owner marker. File
+names are fixed internal constants and are rejected if they could escape the
+directory. `cleanup()` runs in `finally` and is idempotent, so success,
+failure, timeout and cancellation all remove it; cancel checkpoints are
+between chunks and sort blocks, so a disk-heavy stage stops at the next
+boundary.
+
+A hard kill or power loss cannot run `finally`. On the next audit the engine
+sweeps `leaklens-scale-*` directories that carry its marker and are older than
+24 h, so only crashed jobs are removed. Never point `--temp-dir` at a shared
+directory you do not control.
+
+#### Detector scalability caveat
+
+Streaming bounds the input, not every detector's internal work. Exact
+categorical conditional entropy re-reads the file once per candidate batch;
+`single_feature_leaks` keeps a bounded sample; near-duplicate and group
+detectors run on bounded columns. A very wide file with many categorical
+candidates needs proportionally more full passes, so wall time can grow with
+candidates even though memory stays flat. Raise `--timeout` for such a file or
+reduce `--max-columns`. A streamed run lists any detector it had to skip in
+the JSON `skipped` map, with the reason, rather than silently dropping it.
+
+#### Troubleshooting
+
+* `time budget` - raise `--timeout` or reduce columns/candidates.
+* `field limit` / `record limit` - raise `--max-field-mb`/`--max-record-mb` or
+  fix the malformed record; the message gives the byte offset, not the content.
+* `temporary space` / `temp budget` - free disk or raise `--temp-mb`; the
+  message gives the planned and free MiB.
+* `not writable` / `disk space` - the temp directory is invalid or full; pass a
+  different `--temp-dir`.
+* `memory` - lower `--memory-mb` below three quarters of the machine's RAM.
+
+`GET /capabilities` advertises the local capability additively under
+`limits.streaming`: `{"engine": "leaklens.scale", "scope": "local workspace",
+"public_uploads": false, "formats": [...], "max_bytes": 1073741824}`. A client
+must not read that as an upload limit; the public upload path enforces
+`limits.max_bytes`.
 
 ## Security model
 

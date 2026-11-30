@@ -43,6 +43,7 @@ What is exact and what is not:
 
 from __future__ import annotations
 
+import functools
 import math
 import tempfile
 import time
@@ -82,9 +83,11 @@ from .budget import (
     ResourceBudget,
     ScaleError,
     TempWorkspace,
+    disk_error,
     no_progress,
     planned_temp_bytes,
     preflight,
+    preflight_memory,
 )
 from .digests import (
     DigestFile,
@@ -97,7 +100,14 @@ from .digests import (
     sorted_unique,
     unique_from_sorted,
 )
-from .inputs import Schema, iter_chunks, probe, read_head, validate_prefix
+from .inputs import (
+    Schema,
+    iter_chunks,
+    probe,
+    read_head,
+    scan_record_limits,
+    validate_prefix,
+)
 
 # single_feature_leaks' own bound, mirrored so the sample it receives is
 # already sampled and it never re-samples differently.
@@ -109,6 +119,31 @@ _TARGET_VALUE_CAP = 10_000
 _MAX_DTYPE_CHARS = 40
 _NULL_LABEL = np.uint64(0xFFFFFFFFFFFFFFFF)
 _MARKER = "\x00leaklens_ordinal"
+
+
+def _translate_resource_errors(fn):
+    """Turn raw OS/memory failures into the closed :class:`ScaleError` kinds.
+
+    A disk that fills up mid-sort or an allocation that fails must reach the
+    caller as a resource outcome, never as an uncaught ``OSError``/500.
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except ScaleError:
+            raise
+        except MemoryError:
+            raise ScaleError(
+                "memory",
+                "the audit ran out of memory; lower --memory-mb or audit a "
+                "smaller file",
+            ) from None
+        except OSError as exc:
+            raise disk_error(exc) from None
+
+    return wrapper
 
 
 @dataclass
@@ -640,6 +675,7 @@ def _audit_payload(
     return payload
 
 
+@_translate_resource_errors
 def audit_large(
     train_path: str | Path,
     target: str,
@@ -661,6 +697,7 @@ def audit_large(
     """
     started = time.monotonic()
     budget = budget or ResourceBudget()
+    preflight_memory(budget)
     token = token or CancelToken()
     deadline = Deadline(budget.timeout_seconds)
     train = Path(train_path)
@@ -675,14 +712,34 @@ def audit_large(
             "--max-total-mb or audit fewer files",
         )
     validate_prefix(train)
+    train_limits = scan_record_limits(train, budget, token, deadline)
+    test_limits = None
     if test is not None:
         validate_prefix(test)
-    train_schema = probe(train, budget, token, deadline, target=target)
+        test_limits = scan_record_limits(test, budget, token, deadline)
+    train_schema = probe(
+        train,
+        budget,
+        token,
+        deadline,
+        target=target,
+        record_bytes=train_limits.record_bytes,
+    )
     if target not in train_schema.columns:
         raise ScaleError("input", f"target column {target!r} not found in {train.name}")
     if time_col is not None and time_col not in train_schema.columns:
         raise ScaleError("input", f"time column {time_col!r} not found in {train.name}")
-    test_schema = probe(test, budget, token, deadline) if test is not None else None
+    test_schema = (
+        probe(
+            test,
+            budget,
+            token,
+            deadline,
+            record_bytes=test_limits.record_bytes,
+        )
+        if test is not None
+        else None
+    )
     if (
         time_col is not None
         and test_schema is not None
@@ -1072,6 +1129,7 @@ def _temporal_finding(
     return None
 
 
+@_translate_resource_errors
 def describe_large(
     path: str | Path,
     budget: ResourceBudget | None = None,
@@ -1081,11 +1139,19 @@ def describe_large(
 ) -> dict[str, Any]:
     """Bounded metadata and preview for the workspace inspector."""
     budget = budget or ResourceBudget()
+    preflight_memory(budget)
     token = token or CancelToken()
     deadline = Deadline(budget.timeout_seconds)
     source = Path(path)
     validate_prefix(source)
-    schema = probe(source, budget, token, deadline)
+    limits = scan_record_limits(source, budget, token, deadline)
+    schema = probe(
+        source,
+        budget,
+        token,
+        deadline,
+        record_bytes=limits.record_bytes,
+    )
     needed = planned_temp_bytes(schema.rows, schema.column_count)
     if needed > budget.temp_bytes:
         raise ScaleError(

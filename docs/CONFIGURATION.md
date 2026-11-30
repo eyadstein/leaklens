@@ -146,8 +146,10 @@ The bounded-memory engine used when a dataset is larger than the in-memory path.
 | `max_total_mb` | integer >= 1 | `2048` | combined limit across the audited files (`--max-total-mb`) |
 | `max_rows` | integer >= 1 | `25000000` | rows per file (`--max-rows`) |
 | `max_columns` | integer >= 2 | `500` | columns per file (`--max-columns`) |
-| `memory_bytes` | integer >= 32 MiB | `536870912` (512 MiB) | working memory for one sort/merge block (`--memory-mb`) |
-| `temp_bytes` | integer >= 64 MiB | `4294967296` (4 GiB) | temporary disk budget (`--temp-mb`) |
+| `max_field_mb` | integer >= 1 | `1` | largest accepted field, in MiB (`--max-field-mb`) |
+| `max_record_mb` | integer >= 1 | `8` | largest accepted logical record, in MiB (`--max-record-mb`) |
+| `memory_mb` | integer >= 32 | `512` | working memory for one sort/merge block (`--memory-mb`) |
+| `temp_mb` | integer >= 64 | `4096` | temporary disk budget (`--temp-mb`) |
 | `timeout_seconds` | number | `1800` | wall-clock budget (`--timeout`) |
 | `temp_dir` | relative path | - | where temp files go (`--temp-dir`) |
 | `progress` | boolean | `false` | print ingest progress to stderr (`--progress`) |
@@ -157,11 +159,29 @@ The bounded-memory engine used when a dataset is larger than the in-memory path.
 stream = "auto"
 chunk_rows = 100000
 max_total_mb = 2048
+max_field_mb = 1
+max_record_mb = 8
 memory_mb = 512
 temp_mb = 4096
 ```
 
 `auto` keeps the in-memory engine until a streamable input passes an eighth of `memory_bytes`; `always` streams regardless of size; `never` refuses to stream. The engine writes fixed-width digest files to a private directory under the OS temp root, sorts and merges them with bounded blocks, and removes the directory on success, error and cancellation. It accepts CSV, TSV, JSON Lines and Parquet; `.json`, `.xlsx` and `.feather` are parsed in one piece. `--arena`, `--drift`, `--ai` and graph impact with a held-out split need materialised frames and refuse in streaming mode, naming `--stream never`. See [LIVE_SCANNING.md](LIVE_SCANNING.md) and [WORKSPACE.md](WORKSPACE.md).
+
+Hard versus measured limits:
+
+* **Hard, checked before a detector runs:** per-file and combined bytes, rows,
+  columns, field bytes, record bytes and the wall clock. A violation raises
+  `ScaleError` and no partial result is returned.
+* **Hard, checked as files grow:** the temp budget is measured on disk before
+  ingest and on each stage boundary; an `ENOSPC` or unwritable temp directory
+  becomes a `disk` error, never a traceback.
+* **Admission, not an OS cap:** a working-memory budget above three quarters of
+  physical RAM is refused before the audit starts. Peak RSS is bounded by the
+  block algorithm, but the process is not hard-capped by the OS. Use a
+  container/cgroup or the benchmark's Job Object when a hard ceiling is needed.
+* **Measured, not guessed:** field and record sizes come from one streaming
+  byte pass with CSV quote handling; the measured record size also shrinks the
+  effective chunk so one pathological row cannot exceed the memory budget.
 
 ## Starter file
 

@@ -53,6 +53,8 @@ _SCALE_KEYS = {
     "max_total_mb",
     "max_rows",
     "max_columns",
+    "max_field_mb",
+    "max_record_mb",
     "memory_mb",
     "temp_mb",
     "temp_dir",
@@ -66,6 +68,8 @@ _SCALE_FIELDS = (
     ("max_total_mb", "max_total_bytes", 1024 * 1024, 1),
     ("max_rows", "max_rows", 1, 1),
     ("max_columns", "max_columns", 1, 2),
+    ("max_field_mb", "max_field_bytes", 1024 * 1024, 1),
+    ("max_record_mb", "max_record_bytes", 1024 * 1024, 1),
     ("memory_mb", "memory_bytes", 1024 * 1024, 1),
     ("temp_mb", "temp_bytes", 1024 * 1024, 1),
 )
