@@ -188,6 +188,11 @@ def _is_numeric(dtype: str) -> bool:
 
 
 def _hash_frame(frame: pd.DataFrame, columns: tuple[str, ...]) -> np.ndarray:
+    if not columns:
+        # pandas 2 raises on a zero-column frame while pandas 3 returns one
+        # constant per row; every row must hash equal either way, because that
+        # is what split/near-duplicate parity with the in-memory engine means.
+        return np.zeros(len(frame), dtype=np.uint64)
     selected = frame if len(columns) == frame.shape[1] else frame[list(columns)]
     return pd.util.hash_pandas_object(selected, index=False).to_numpy(dtype=np.uint64)
 

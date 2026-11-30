@@ -68,7 +68,9 @@ def _same(left, right):
 
 
 def _write(frame, path):
-    frame.to_csv(path, index=False)
+    # 17 significant digits round-trip every float exactly, so a test that
+    # compares the file against the frame compares values, not CSV formatting.
+    frame.to_csv(path, index=False, float_format="%.17g")
     return path
 
 
