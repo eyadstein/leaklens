@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="LeakLens: a lens inspecting a data, split and code pipeline and flagging a leak" width="100%">
+  <img src="https://raw.githubusercontent.com/eyadstein/leaklens/main/docs/assets/banner.svg" alt="LeakLens: a lens inspecting a data, split and code pipeline and flagging a leak" width="100%">
 </p>
 
 # LeakLens
@@ -88,6 +88,12 @@ LeakLens trust score: 50/100
 ```
 
 `chargeback_flag` is the label copied into a feature, so accuracy looks perfect until the column is removed. `demo.csv` is generated and not committed; the [walkthrough notebook](examples/leak_walkthrough.ipynb) plants three leaks and fixes them step by step, and [examples/advanced_leaks.py](examples/advanced_leaks.py) covers tuning, target encoding, feature selection, grouped CV and temporal ordering.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/eyadstein/leaklens/main/docs/assets/demo-findings.png" alt="The LeakLens demo replaying a split_overlap finding: trust score 65/100, one high finding, and the audit inputs it was computed from (target is_fraud, 620 rows, 7 columns, 420 train / 200 test, 20 duplicated test rows)." width="100%">
+</p>
+
+That panel is the [interactive demo](https://eyadstein.github.io/leaklens/demo.html) replaying recorded scanner output - the same findings, evidence records and fix text the CLI prints, with no Python in the browser.
 
 The same table with the leak removed prints `LeakLens trust score: 100/100` and exits `0`:
 

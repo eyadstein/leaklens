@@ -18,6 +18,7 @@ import sys
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -33,6 +34,7 @@ _spec.loader.exec_module(build_site_fixtures)
 
 DOCS = ROOT / "docs"
 FIXTURES = DOCS / "assets" / "fixtures.mjs"
+SITE = "https://eyadstein.github.io/leaklens/"
 PAGES = ["index.html", "demo.html", "live.html", "docs.html", "report.html", "404.html"]
 REQUIRED_ASSETS = [
     "assets/site.css",
@@ -48,6 +50,7 @@ REQUIRED_ASSETS = [
     "assets/live-config.js",
     "assets/logo.svg",
     "assets/favicon.svg",
+    "assets/og.png",
 ]
 EXTERNAL_OK = re.compile(r"^(https?:|mailto:|tel:|data:|#)")
 ALLOWED_EXTERNAL_HOSTS = {
@@ -360,6 +363,39 @@ def check_docs_nav_order() -> None:
         )
 
 
+def check_sitemap() -> None:
+    """The sitemap must list every indexable page and nothing else.
+
+    A crawler only sees what is listed here, so a page added to ``PAGES`` without
+    a sitemap entry is invisible until someone notices months later.
+    """
+    path = DOCS / "sitemap.xml"
+    if not path.is_file():
+        fail("missing docs/sitemap.xml")
+        return
+    text = path.read_text(encoding="utf-8")
+    try:
+        tree = ElementTree.fromstring(text)
+    except ElementTree.ParseError as error:
+        fail(f"sitemap.xml is not well-formed: {error}")
+        return
+    locs = [
+        element.text or "" for element in tree.iter() if element.tag.endswith("loc")
+    ]
+    listed = set(locs)
+    expected = {
+        SITE if name == "index.html" else SITE + name
+        for name in PAGES
+        if name != "404.html"
+    }
+    for loc in sorted(expected - listed):
+        fail(f"sitemap.xml: missing {loc}")
+    for loc in sorted(listed - expected):
+        fail(f"sitemap.xml: unknown page {loc}")
+    if len(locs) != len(listed):
+        fail("sitemap.xml: duplicate <loc> entries")
+
+
 def check_site_structure(payload: dict) -> None:
     for name in PAGES:
         if not (DOCS / name).is_file():
@@ -502,6 +538,7 @@ def run(check_only: bool) -> int:
             )
     check_fixture_freshness(rendered)
     check_site_structure(payload)
+    check_sitemap()
     check_docs_nav_order()
     fixture_ids = {
         item["id"]

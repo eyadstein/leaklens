@@ -198,6 +198,20 @@ def test_public_pages_have_canonical_and_social_metadata():
         assert '<meta property="og:title"' in text, name
         assert '<meta property="og:description"' in text, name
         assert '<meta name="twitter:card"' in text, name
+        assert f'<meta property="og:image" content="{base}assets/og.png">' in text, name
+        assert f'<meta name="twitter:image" content="{base}assets/og.png">' in text, (
+            name
+        )
+        assert '<meta name="twitter:card" content="summary_large_image">' in text, name
+
+
+def test_social_image_is_the_expected_size():
+    """Unfurlers crop or skip a preview image that is not 1.91:1."""
+    header = (DOCS / "assets" / "og.png").read_bytes()[:24]
+    assert header[:8] == b"\x89PNG\r\n\x1a\n"
+    width = int.from_bytes(header[16:20], "big")
+    height = int.from_bytes(header[20:24], "big")
+    assert (width, height) == (1200, 630)
 
 
 def test_release_boundary_is_stated():
