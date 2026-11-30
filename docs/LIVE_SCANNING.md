@@ -423,13 +423,15 @@ directory you do not control.
 #### Detector scalability caveat
 
 Streaming bounds the input, not every detector's internal work. Exact
-categorical conditional entropy re-reads the file once per candidate batch;
-`single_feature_leaks` keeps a bounded sample; near-duplicate and group
-detectors run on bounded columns. A very wide file with many categorical
-candidates needs proportionally more full passes, so wall time can grow with
-candidates even though memory stays flat. Raise `--timeout` for such a file or
-reduce `--max-columns`. A streamed run lists any detector it had to skip in
-the JSON `skipped` map, with the reason, rather than silently dropping it.
+categorical conditional entropy is folded from the per-column digests the
+ingest pass already wrote, so the file is parsed once however many candidates
+it has; each candidate costs one extra sort of its own digest file, not a
+re-read. `single_feature_leaks` keeps a bounded sample; near-duplicate and
+group detectors run on bounded columns. Wall time therefore still grows with
+the number of candidates and with rows, but no longer by a whole extra pass
+per batch. Raise `--timeout` for a very wide file or reduce `--max-columns`.
+A streamed run lists any detector it had to skip in the JSON `skipped` map,
+with the reason, rather than silently dropping it.
 
 #### Troubleshooting
 

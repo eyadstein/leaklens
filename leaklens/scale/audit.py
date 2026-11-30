@@ -10,9 +10,10 @@ aggregates:
   target/group digests.  It also keeps null counts, a capped target
   cross-tab, the exact pandas sample rows for ``single_feature_leaks`` and the
   timestamp extents.
-* **Grouping** folds the column files into exact distinct counts and, when a
-  column can encode the target, re-reads the file once to write exact
-  ``(value, label)`` pair digests.
+* **Grouping** folds each column file into an exact distinct count and, when
+  that column can encode the target, folds the same digests with the target's
+  class digests into exact ``(value, label)`` pairs.  Nothing is parsed again,
+  so the file is read twice in total however many candidates it has.
 
 Every finding text, severity and evidence entry comes from the shared builders
 in :mod:`leaklens.leakage`, and the audit section uses the same key names as
@@ -119,6 +120,27 @@ _TARGET_VALUE_CAP = 10_000
 _MAX_DTYPE_CHARS = 40
 _NULL_LABEL = np.uint64(0xFFFFFFFFFFFFFFFF)
 _MARKER = "\x00leaklens_ordinal"
+
+
+class _Stages:
+    """Wall-clock per engine phase, reported in ``summary["timings"]``.
+
+    Marks are taken at phase boundaries rather than by wrapping each phase, so
+    the measurement is a handful of ``time.monotonic`` calls and nothing else.
+    """
+
+    def __init__(self) -> None:
+        self._last = time.monotonic()
+        self.seconds: dict[str, float] = {}
+
+    def mark(self, name: str, exclude: float = 0.0) -> None:
+        now = time.monotonic()
+        self.seconds[name] = round(now - self._last - exclude, 3)
+        self._last = now
+
+    def add(self, name: str, seconds: float) -> None:
+        """Record a phase measured inside another one, like the candidate folds."""
+        self.seconds[name] = round(self.seconds.get(name, 0.0) + seconds, 3)
 
 
 def _translate_resource_errors(fn):
@@ -346,6 +368,7 @@ def _train_pass(
     sink: _Sink,
     *,
     wanted: np.ndarray | None,
+    class_file: DigestFile | None,
     budget: ResourceBudget,
     token: CancelToken,
     deadline: Deadline,
@@ -377,6 +400,10 @@ def _train_pass(
         if rows > schema.rows:
             raise ScaleError("parse", f"{path.name} grew while it was being read")
         row_file.append(_hash_frame(chunk, columns))
+        if class_file is not None:
+            # The same per-row class digests the conditional-entropy detector
+            # needs, written once here instead of re-derived per candidate.
+            class_file.append(_class_labels(chunk[target]))
         if shared_file is not None:
             shared_file.append(_hash_frame(chunk, plan.shared))
             labels = _hash_series(chunk[target].astype(str))
@@ -531,108 +558,96 @@ def _id_like_findings(
     return out
 
 
-def _categorical_findings(
-    path: Path,
-    schema: Schema,
-    plan: _Plan,
-    candidates: list[str],
+def _class_entropy(
+    classes: DigestFile,
+    rows: int,
     budget: ResourceBudget,
     workspace: TempWorkspace,
     token: CancelToken,
-    deadline: Deadline,
-    progress: ProgressFn,
-    skipped: dict[str, str],
-) -> list[tuple[int, Finding]]:
-    """Exact conditional-entropy findings, one file re-read per batch."""
-    if not candidates:
-        return []
-    positions = {name: index for index, name in enumerate(schema.columns)}
-    rows = schema.rows
-    sink = _Sink(workspace)
-    labels = sink.add("classes")
-    out: list[tuple[int, Finding]] = []
-    remaining = list(candidates)
-    counter = 0
-    label_stats = None
-    first = True
+) -> float | None:
+    """Entropy of the target's classes in nats, or None for a single class."""
+    path = sorted_all(classes, workspace.path, budget, "classes", token)
     try:
-        while remaining:
-            room = max(budget.temp_bytes - workspace.measure(), 64 * MIB)
-            # Each candidate holds a value file and a pair file, and each is
-            # doubled while it is sorted, so budget four row-sized files.
-            per_member = 8 * rows * 4
-            size = max(1, min(len(remaining), int(room // max(per_member, 1))))
-            batch, remaining = remaining[:size], remaining[size:]
-            keys: dict[str, tuple[str, str]] = {}
-            values: dict[str, DigestFile] = {}
-            pairs: dict[str, DigestFile] = {}
-            for name in batch:
-                value_key = f"value{counter:04d}"
-                pair_key_name = f"pair{counter:04d}"
-                values[name] = sink.add(value_key)
-                pairs[name] = sink.add(pair_key_name)
-                keys[name] = (value_key, pair_key_name)
-                counter += 1
-            for chunk in iter_chunks(path, schema, budget, token, deadline, progress):
-                token.check()
-                deadline.check()
-                class_values = _class_labels(chunk[plan.target])
-                if first:
-                    labels.append(class_values)
-                for name in batch:
-                    digests = _hash_series(chunk[name])
-                    values[name].append(digests)
-                    pairs[name].append(pair_key(digests, class_values))
-            first = False
-            workspace.check()
-            if label_stats is None:
-                label_path = sorted_all(
-                    labels, workspace.path, budget, "classes", token
-                )
-                label_stats = scan_runs(label_path, budget.block_values, token)
-                label_path.unlink(missing_ok=True)
-            if label_stats.distinct < 2:
-                return []
-            base = (rows * math.log(rows) - label_stats.sum_count_log_count) / rows
-            if base <= 0:
-                return []
-            for name in batch:
-                value_key, pair_key_name = keys[name]
-                value_path = sorted_all(
-                    values[name], workspace.path, budget, value_key, token
-                )
-                value_stats = scan_runs(value_path, budget.block_values, token)
-                pair_path = sorted_all(
-                    pairs[name], workspace.path, budget, pair_key_name, token
-                )
-                pair_stats = scan_runs(pair_path, budget.block_values, token)
-                value_path.unlink(missing_ok=True)
-                pair_path.unlink(missing_ok=True)
-                sink.drop(value_key)
-                sink.drop(pair_key_name)
-                if value_stats.total != rows:
-                    skipped[f"categorical_target_leaks:{name}"] = (
-                        "the column changed while it was being read"
-                    )
-                    continue
-                conditional = (
-                    value_stats.sum_count_log_count - pair_stats.sum_count_log_count
-                ) / rows
-                gain = 1.0 - max(0.0, conditional) / base
-                if gain < 0.8:
-                    continue
-                out.append(
-                    (
-                        positions[name],
-                        categorical_target_finding(
-                            name, gain, value_stats.distinct, rows
-                        ),
-                    )
-                )
+        stats = scan_runs(path, budget.block_values, token)
     finally:
-        sink.close_all()
-    out.sort(key=lambda item: item[0])
-    return out
+        path.unlink(missing_ok=True)
+    if stats.distinct < 2:
+        return None
+    base = (rows * math.log(rows) - stats.sum_count_log_count) / rows
+    return base if base > 0 else None
+
+
+def _categorical_candidate(
+    schema: Schema, train: _TrainResult, name: str, dtype: str, unique: int
+) -> bool:
+    """The candidate rule: a complete, low-cardinality object column."""
+    if schema.rows < 50 or _dtype_kind(dtype) != "O":
+        return False
+    if unique < 10 or unique * 2 > schema.rows:
+        return False
+    return not train.nulls[name]
+
+
+def _categorical_finding(
+    name: str,
+    position: int,
+    values: DigestFile,
+    classes: DigestFile,
+    rows: int,
+    base: float,
+    budget: ResourceBudget,
+    workspace: TempWorkspace,
+    sink: _Sink,
+    token: CancelToken,
+    deadline: Deadline,
+    skipped: dict[str, str],
+) -> Finding | None:
+    """One exact conditional-entropy gain, from the digests ingest wrote.
+
+    ``values`` is the column's own digest file, still in row order, so pairing
+    it with the class digests needs no parse and no re-hash.  The pair file is
+    the only new temporary: its multiplicity sort gives the joint entropy, and
+    the value file's gives the marginal.
+    """
+    changed = f"categorical_target_leaks:{name}"
+    if values.count != rows or classes.count != rows:
+        skipped[changed] = "the column changed while it was being read"
+        return None
+    deadline.check()
+    pair_name = f"pair{position:05d}"
+    pair_file = sink.add(pair_name)
+    pair_path: Path | None = None
+    try:
+        class_blocks = classes.blocks(budget.block_values)
+        for block in values.blocks(budget.block_values):
+            token.check()
+            class_block = next(class_blocks, None)
+            if class_block is None or class_block.size != block.size:
+                skipped[changed] = "the column changed while it was being read"
+                return None
+            pair_file.append(pair_key(block, class_block))
+        pair_path = sorted_all(pair_file, workspace.path, budget, pair_name, token)
+    finally:
+        sink.drop(pair_name)
+    value_path = sorted_all(
+        values, workspace.path, budget, f"values{position:05d}", token
+    )
+    try:
+        value_stats = scan_runs(value_path, budget.block_values, token)
+        pair_stats = scan_runs(pair_path, budget.block_values, token)
+    finally:
+        value_path.unlink(missing_ok=True)
+        pair_path.unlink(missing_ok=True)
+    if value_stats.total != rows:
+        skipped[changed] = "the column changed while it was being read"
+        return None
+    conditional = (
+        value_stats.sum_count_log_count - pair_stats.sum_count_log_count
+    ) / rows
+    gain = 1.0 - max(0.0, conditional) / base
+    if gain < 0.8:
+        return None
+    return categorical_target_finding(name, gain, value_stats.distinct, rows)
 
 
 def _audit_payload(
@@ -696,6 +711,7 @@ def audit_large(
     A failed audit never returns a partial result.
     """
     started = time.monotonic()
+    stages = _Stages()
     budget = budget or ResourceBudget()
     preflight_memory(budget)
     token = token or CancelToken()
@@ -746,6 +762,7 @@ def audit_large(
         and time_col not in test_schema.columns
     ):
         raise ScaleError("input", f"time column {time_col!r} not found in {test.name}")
+    stages.mark("probe")
     train_kinds = dict(zip(train_schema.columns, train_schema.dtypes))
     shared: tuple[str, ...] = ()
     features: tuple[str, ...] = ()
@@ -802,31 +819,77 @@ def audit_large(
             skipped["near_duplicate_overlap"] = (
                 f"more than {_NEARDUP_MAX_COLUMNS} shared feature columns"
             )
+        # Only a complete object column can be a conditional-entropy
+        # candidate, so only such a file has class digests to pair with.
+        class_file = None
+        if train_schema.rows >= 50 and any(
+            name != target and _dtype_kind(dtype) == "O"
+            for name, dtype in zip(train_schema.columns, train_schema.dtypes)
+        ):
+            class_file = sink.add("classes")
         train_result = _train_pass(
             train,
             train_schema,
             plan,
             sink,
             wanted=wanted_sorted,
+            class_file=class_file,
             budget=budget,
             token=token,
             deadline=deadline,
             progress=report,
         )
         sink.close()
+        stages.mark("ingest")
         token.check()
         workspace.check()
         distinct: dict[str, int] = {}
         target_key = ""
-        for index, name in enumerate(train_schema.columns):
+        categorical: list[tuple[int, Finding]] = []
+        categorical_seconds = 0.0
+        class_base = None
+        if class_file is not None:
+            fold = time.monotonic()
+            class_base = _class_entropy(
+                class_file, train_schema.rows, budget, workspace, token
+            )
+            categorical_seconds += time.monotonic() - fold
+        for index, (name, dtype) in enumerate(
+            zip(train_schema.columns, train_schema.dtypes)
+        ):
             key = f"col{index:05d}"
             distinct[name] = distinct_count(
                 sink[key], workspace.path, budget, key, token
             )
             if name == target:
                 target_key = key
-            else:
-                sink.drop(key)
+                continue
+            if (
+                class_file is not None
+                and class_base is not None
+                and _categorical_candidate(
+                    train_schema, train_result, name, dtype, distinct[name]
+                )
+            ):
+                fold = time.monotonic()
+                finding = _categorical_finding(
+                    name,
+                    index,
+                    sink[key],
+                    class_file,
+                    train_schema.rows,
+                    class_base,
+                    budget,
+                    workspace,
+                    sink,
+                    token,
+                    deadline,
+                    skipped,
+                )
+                categorical_seconds += time.monotonic() - fold
+                if finding is not None:
+                    categorical.append((index, finding))
+            sink.drop(key)
         duplicate_rows = train_schema.rows - distinct_count(
             sink["rows"], workspace.path, budget, "rows", token
         )
@@ -846,6 +909,8 @@ def audit_large(
                 token,
             )
             group_all.unlink(missing_ok=True)
+        stages.add("categorical", categorical_seconds)
+        stages.mark("distinct", exclude=categorical_seconds)
         token.check()
         workspace.check()
         test_result = None
@@ -889,6 +954,7 @@ def audit_large(
                 stats=train_result.stats,
             )
             sink.close()
+        stages.mark("test")
         token.check()
         workspace.check()
         findings: list[Finding] = []
@@ -897,32 +963,8 @@ def audit_large(
                 single_feature_leaks(train_result.sample, target, threshold)
             )
         findings.extend(_id_like_findings(train_schema, target, distinct))
-        candidates: list[str] = []
-        if train_schema.rows >= 50:
-            for name, dtype in zip(train_schema.columns, train_schema.dtypes):
-                if name == target or _dtype_kind(dtype) != "O":
-                    continue
-                unique = distinct[name]
-                if unique < 10 or unique / train_schema.rows > 0.5:
-                    continue
-                if train_result.nulls[name]:
-                    continue
-                candidates.append(name)
-        findings.extend(
-            finding
-            for _index, finding in _categorical_findings(
-                train,
-                train_schema,
-                plan,
-                candidates,
-                budget,
-                workspace,
-                token,
-                deadline,
-                report,
-                skipped,
-            )
-        )
+        categorical.sort(key=lambda item: item[0])
+        findings.extend(finding for _index, finding in categorical)
         workspace.check()
         if test_schema is not None and test_result is not None:
             shared_sorted, _ = sorted_unique(
@@ -1038,6 +1080,7 @@ def audit_large(
                         )
                     )
                 shared_groups_path.unlink(missing_ok=True)
+        stages.mark("overlaps")
         train_result.stats.apply_distinct(
             {
                 name: distinct[name]
@@ -1057,6 +1100,7 @@ def audit_large(
             target_path.unlink(missing_ok=True)
         if target_key:
             sink.drop(target_key)
+        stages.mark("detectors")
         audit = _audit_payload(
             train_schema,
             train_result.nulls,
@@ -1072,6 +1116,7 @@ def audit_large(
                 f"target has more than {_TARGET_VALUE_CAP:,} distinct values"
             )
         peak = workspace.peak
+        stages.mark("payload")
         summary = {
             "engine": "leaklens.scale",
             "rows": train_schema.rows,
@@ -1080,6 +1125,7 @@ def audit_large(
             "input_bytes": total_bytes,
             "chunk_rows": budget.chunk_rows,
             "duration_ms": int((time.monotonic() - started) * 1000),
+            "timings": stages.seconds,
             "temp_bytes": peak,
             "sample_rows": {"single_feature_leaks": len(train_result.sample)},
             "test_rows": test_result.rows if test_result is not None else None,

@@ -446,13 +446,16 @@ def run_case(args: argparse.Namespace) -> dict[str, Any]:
 
     path = Path(args.path)
     test_path = Path(args.test) if args.test else None
-    budget = ResourceBudget().replaced(
-        memory_bytes=args.memory_mb * MIB,
-        chunk_rows=args.chunk_rows,
-        max_rows=args.max_rows,
-        timeout_seconds=args.timeout,
-        temp_dir=Path(args.temp_dir) if args.temp_dir else None,
-    )
+    changes: dict[str, Any] = {
+        "memory_bytes": args.memory_mb * MIB,
+        "chunk_rows": args.chunk_rows,
+        "max_rows": args.max_rows,
+        "timeout_seconds": args.timeout,
+        "temp_dir": Path(args.temp_dir) if args.temp_dir else None,
+    }
+    if getattr(args, "temp_mb", None):
+        changes["temp_bytes"] = args.temp_mb * MIB
+    budget = ResourceBudget().replaced(**changes)
     last = {"at": 0.0}
 
     def progress(rows: int, done_bytes: int) -> None:
@@ -517,6 +520,7 @@ def run_case(args: argparse.Namespace) -> dict[str, Any]:
                 "duration_ms": int((time.monotonic() - started) * 1000),
             }
         result["duration_ms"] = audit.summary["duration_ms"]
+        result["timings"] = audit.summary.get("timings", {})
         result["cpu_seconds"] = round(time.process_time() - cpu, 3)
         result["rows"] = audit.summary["rows"]
         result["columns"] = audit.summary["columns"]
@@ -570,6 +574,7 @@ def _case_main(argv: list[str]) -> int:
     parser.add_argument("--max-rows", type=int, default=25_000_000)
     parser.add_argument("--timeout", type=float, default=1_800.0)
     parser.add_argument("--temp-dir")
+    parser.add_argument("--temp-mb", type=int)
     parser.add_argument("--progress", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -640,6 +645,7 @@ def _spawn_case(
     temp_dir: Path,
     limit_mb: int,
     progress: bool,
+    temp_mb: int | None = None,
 ) -> dict[str, Any]:
     command = [
         sys.executable,
@@ -662,6 +668,8 @@ def _spawn_case(
     ]
     if test is not None:
         command += ["--test", str(test)]
+    if temp_mb:
+        command += ["--temp-mb", str(temp_mb)]
     if group:
         command += ["--group", group]
     if time_col:
@@ -796,6 +804,7 @@ def _suite_main(argv: list[str]) -> int:
         help="wall-clock budget per case (default 1800 s, the engine default)",
     )
     parser.add_argument("--limit-mb", type=int, default=8192)
+    parser.add_argument("--temp-mb", type=int)
     parser.add_argument("--seed", type=int, default=20261129)
     parser.add_argument("--keep-inputs", action="store_true")
     parser.add_argument("--skip-parity", action="store_true")
@@ -864,6 +873,7 @@ def _suite_main(argv: list[str]) -> int:
             chunk_rows=args.chunk_rows,
             timeout_s=args.timeout,
             temp_dir=args.temp_dir,
+            temp_mb=args.temp_mb,
             limit_mb=args.limit_mb,
             progress=args.progress,
         )

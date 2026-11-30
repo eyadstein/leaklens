@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -89,69 +90,74 @@ def _fill(handle, block: int, keep: np.ndarray | None = None) -> np.ndarray | No
 
 
 def _merge_unique(
-    left: Path,
-    right: Path,
+    sources: list[Path],
     target: Path,
     block: int,
     token: CancelToken | None = None,
 ) -> None:
-    """Union two sorted-unique files block by block.
+    """Union every sorted-unique run in one streaming pass.
 
-    Emitting at most one block per side per step is what keeps the merge's
-    memory a function of ``block`` instead of the column's distinct count.
+    Each run gets an equal share of the block budget, so memory stays a
+    function of ``block`` however many runs there are, and the merge reads and
+    writes the values once instead of once per pairwise level.
+
+    shortcut: every run is opened at once, which is at most ``rows //
+    block_values`` handles (100 at the 25 M row cap); add a fan-in cap if
+    ``max_rows`` ever grows far beyond that.
     """
-    with open(left, "rb") as a, open(right, "rb") as b, open(target, "wb") as out:
-        la = _fill(a, block)
-        lb = _fill(b, block)
+    per = max(1, block // max(len(sources), 1))
+    with ExitStack() as stack:
+        handles = [stack.enter_context(open(path, "rb")) for path in sources]
+        buffers = [_fill(handle, per) for handle in handles]
         last: int | None = None
-        while la is not None or lb is not None:
-            if token is not None:
-                token.check()
-            if la is None:
-                piece = lb
-                lb = _fill(b, block)
-            elif lb is None:
-                piece = la
-                la = _fill(a, block)
-            else:
-                hi = min(la[-1], lb[-1])
-                piece = np.union1d(la[la <= hi], lb[lb <= hi])
-                la = _fill(a, block, la[la > hi])
-                lb = _fill(b, block, lb[lb > hi])
-            if last is not None:
-                piece = piece[piece > np.uint64(last)]
-            if piece.size:
-                out.write(piece.tobytes())
-                last = int(piece[-1])
+        with open(target, "wb") as out:
+            while True:
+                if token is not None:
+                    token.check()
+                live = [index for index, buf in enumerate(buffers) if buf is not None]
+                if not live:
+                    return
+                hi = min(int(buffers[index][-1]) for index in live)
+                pieces = [buffers[index][buffers[index] <= hi] for index in live]
+                for index, piece in zip(live, pieces):
+                    buffers[index] = _fill(
+                        handles[index], per, buffers[index][buffers[index] > hi]
+                    )
+                merged = np.unique(np.concatenate(pieces))
+                if last is not None:
+                    merged = merged[merged > np.uint64(last)]
+                if merged.size:
+                    out.write(merged.tobytes())
+                    last = int(merged[-1])
 
 
 def _merge_all(
-    left: Path,
-    right: Path,
+    sources: list[Path],
     target: Path,
     block: int,
     token: CancelToken | None = None,
 ) -> None:
-    """Merge two sorted files keeping duplicates, one block per side."""
-    with open(left, "rb") as a, open(right, "rb") as b, open(target, "wb") as out:
-        la = _fill(a, block)
-        lb = _fill(b, block)
-        while la is not None or lb is not None:
-            if token is not None:
-                token.check()
-            if la is None:
-                piece = lb
-                lb = _fill(b, block)
-            elif lb is None:
-                piece = la
-                la = _fill(a, block)
-            else:
-                hi = min(la[-1], lb[-1])
-                piece = np.concatenate([la[la <= hi], lb[lb <= hi]])
-                piece.sort()
-                la = _fill(a, block, la[la > hi])
-                lb = _fill(b, block, lb[lb > hi])
-            out.write(piece.tobytes())
+    """Merge every sorted run keeping duplicates, one shared block of memory."""
+    per = max(1, block // max(len(sources), 1))
+    with ExitStack() as stack:
+        handles = [stack.enter_context(open(path, "rb")) for path in sources]
+        buffers = [_fill(handle, per) for handle in handles]
+        with open(target, "wb") as out:
+            while True:
+                if token is not None:
+                    token.check()
+                live = [index for index, buf in enumerate(buffers) if buf is not None]
+                if not live:
+                    return
+                hi = min(int(buffers[index][-1]) for index in live)
+                pieces = [buffers[index][buffers[index] <= hi] for index in live]
+                for index, piece in zip(live, pieces):
+                    buffers[index] = _fill(
+                        handles[index], per, buffers[index][buffers[index] > hi]
+                    )
+                merged = np.concatenate(pieces)
+                merged.sort()
+                out.write(merged.tobytes())
 
 
 def sorted_unique(
@@ -164,8 +170,8 @@ def sorted_unique(
     """Return a sorted, de-duplicated file of every value in ``source``.
 
     Blocks are sorted and de-duplicated in memory, written as runs, then merged
-    pairwise by streaming both runs a block at a time, so peak memory depends
-    on ``budget.block_values`` rather than on the input size.
+    in one streaming pass over all of them, so peak memory depends on
+    ``budget.block_values`` rather than on the input size or the run count.
     """
     block = budget.block_values
     runs: list[Path] = []
@@ -180,22 +186,13 @@ def sorted_unique(
         empty = workdir / f"{name}.sorted"
         _write_run(np.empty(0, dtype=np.uint64), empty)
         return empty, 0
-    while len(runs) > 1:
-        if token is not None:
-            token.check()
-        merged: list[Path] = []
-        for index in range(0, len(runs), 2):
-            if index + 1 >= len(runs):
-                merged.append(runs[index])
-                continue
-            target = workdir / f"{name}.merge{len(runs)}_{index:04d}"
-            _merge_unique(runs[index], runs[index + 1], target, block, token)
-            runs[index].unlink(missing_ok=True)
-            runs[index + 1].unlink(missing_ok=True)
-            merged.append(target)
-        runs = merged
     final = workdir / f"{name}.sorted"
-    runs[0].replace(final)
+    if len(runs) > 1:
+        _merge_unique(runs, final, block, token)
+        for run in runs:
+            run.unlink(missing_ok=True)
+    else:
+        runs[0].replace(final)
     return final, int(final.stat().st_size // 8)
 
 
@@ -268,7 +265,8 @@ def sorted_all(
 
     :func:`sorted_unique` is enough for membership tests, but a group or
     entropy pass needs the multiplicity of each value, so this keeps the
-    duplicates and :func:`scan_runs` turns them into counts.
+    duplicates and :func:`scan_runs` turns them into counts.  The runs are
+    merged in one streaming pass, as in :func:`sorted_unique`.
     """
     block = budget.block_values
     runs: list[Path] = []
@@ -284,22 +282,13 @@ def sorted_all(
         empty = workdir / f"{name}.sorted"
         _write_run(np.empty(0, dtype=np.uint64), empty)
         return empty
-    while len(runs) > 1:
-        if token is not None:
-            token.check()
-        merged: list[Path] = []
-        for index in range(0, len(runs), 2):
-            if index + 1 >= len(runs):
-                merged.append(runs[index])
-                continue
-            target = workdir / f"{name}.merge{len(runs)}_{index:04d}"
-            _merge_all(runs[index], runs[index + 1], target, block, token)
-            runs[index].unlink(missing_ok=True)
-            runs[index + 1].unlink(missing_ok=True)
-            merged.append(target)
-        runs = merged
     final = workdir / f"{name}.sorted"
-    runs[0].replace(final)
+    if len(runs) > 1:
+        _merge_all(runs, final, block, token)
+        for run in runs:
+            run.unlink(missing_ok=True)
+    else:
+        runs[0].replace(final)
     return final
 
 

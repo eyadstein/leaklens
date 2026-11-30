@@ -63,6 +63,15 @@ def test_sorted_unique_merges_many_small_blocks(monkeypatch, tmp_path):
     np.testing.assert_array_equal(np.fromfile(path, dtype=np.uint64), expected)
 
 
+def test_sorted_unique_collapses_a_constant_column(monkeypatch, tmp_path):
+    """Every step filters against the carried value; nothing may be duplicated."""
+    digest = _filled(tmp_path, "c.u64", np.zeros(50, dtype=np.uint64))
+    monkeypatch.setattr(ResourceBudget, "block_values", property(lambda self: 3))
+    path, count = sorted_unique(digest, tmp_path, _budget(), "c")
+    assert count == 1
+    np.testing.assert_array_equal(np.fromfile(path, dtype=np.uint64), [0])
+
+
 def test_sorted_all_merges_many_small_blocks(monkeypatch, tmp_path):
     rng = np.random.default_rng(4)
     values = rng.integers(0, 50, 400, dtype=np.int64)

@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import leaklens.scale.audit as scale_audit
 from leaklens.audit import audit
 from leaklens.leakage import (
     feature_overlap,
@@ -193,6 +194,17 @@ def test_single_file_audit_matches_in_memory(tmp_path, rich_train):
     assert result.summary["files"] == 1
 
 
+def test_summary_reports_the_time_spent_in_each_phase(tmp_path, rich_train):
+    path = _write(rich_train, tmp_path / "train.csv")
+    result = audit_large(path, "target", _budget())
+    timings = result.summary["timings"]
+    assert {"probe", "ingest", "distinct", "categorical", "payload"} <= set(timings)
+    assert all(seconds >= 0 for seconds in timings.values())
+    # Marks are taken at boundaries inside the measured span, so they can only
+    # account for less than the whole audit.
+    assert sum(timings.values()) <= result.summary["duration_ms"] / 1000 + 0.5
+
+
 def test_sampling_above_the_single_feature_bound_matches(tmp_path):
     rows = 25_000
     frame = _base(rows, seed=3)
@@ -241,6 +253,65 @@ def test_a_categorical_column_that_determines_the_target_is_flagged(tmp_path):
     ]
     assert [item.column for item in flagged] == ["code"]
     _assert_parity(result, frame)
+
+
+def test_every_candidate_is_folded_from_the_ingest_pass(tmp_path, monkeypatch):
+    """One parse however many candidates; every one still evaluated exactly."""
+    rows = 600
+    rng = np.random.default_rng(21)
+    code = rng.integers(0, 20, rows)
+    frame = pd.DataFrame(
+        {
+            "code": [f"g{value}" for value in code],
+            "region": [f"r{value}" for value in rng.integers(0, 15, rows)],
+            "channel": [f"c{value}" for value in rng.integers(0, 30, rows)],
+            "x": rng.normal(size=rows),
+            "target": code % 2,
+        }
+    )
+    path = _write(frame, tmp_path / "candidates.csv")
+    passes = []
+    real = scale_audit.iter_chunks
+
+    def counting(*args, **kwargs):
+        passes.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(scale_audit, "iter_chunks", counting)
+    result = audit_large(path, "target", _budget())
+    assert len(passes) == 1
+    flagged = [
+        item.column
+        for item in result.findings
+        if item.kind == "categorical_target_leakage"
+    ]
+    assert flagged == ["code"]
+    _assert_parity(result, frame)
+    again = audit_large(path, "target", _budget())
+    assert [item.column for item in again.findings] == [
+        item.column for item in result.findings
+    ]
+    assert _multiset(again.findings) == _multiset(result.findings)
+
+
+def test_a_candidate_beside_a_null_target_matches(tmp_path):
+    """A null target is its own class, and must not shrink the candidate pass."""
+    rows = 600
+    rng = np.random.default_rng(22)
+    code = rng.integers(0, 20, rows)
+    target = pd.Series(code % 2, dtype=float)
+    target[rng.choice(rows, 40, replace=False)] = np.nan
+    frame = pd.DataFrame(
+        {
+            "code": [f"g{value}" for value in code],
+            "x": rng.normal(size=rows),
+            "target": target,
+        }
+    )
+    path = _write(frame, tmp_path / "null-target.csv")
+    result = audit_large(path, "target", _budget())
+    _assert_parity(result, frame)
+    assert result.skipped == {}
 
 
 def test_null_target_rows_match(tmp_path):
