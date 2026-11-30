@@ -17,6 +17,16 @@ This shows the overall code coverage percentage and the lines not covered by tes
 
 New detectors belong in `leaklens/leakage.py` (data) or `leaklens/scanner.py` (code). Each one returns `Finding` objects with a severity of `high`, `medium` or `low`.
 
-Look for issues labeled **good first issue**.
+### Where to start
+
+Pick one, comment to claim it, then open a PR. The filters below are live:
+
+- [Good first issues](https://github.com/eyadstein/leaklens/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) — 125 open today
+- [Documentation, easy](https://github.com/eyadstein/leaklens/issues?q=is%3Aissue+is%3Aopen+label%3Adocumentation+label%3A%22difficulty%3A+easy%22) — 35 open, no detector knowledge needed
+- [Easy bugs](https://github.com/eyadstein/leaklens/issues?q=is%3Aissue+is%3Aopen+label%3Abug+label%3A%22difficulty%3A+easy%22) — 3 open
+
+A documentation fix is the fastest first PR: edit the file, run `pytest -q` and
+`leaklens --scan leaklens`, and open it. A new detector needs two tests — one that
+plants the leak and one that shows the clean case staying quiet.
 ## Claiming an issue
 Comment on the issue to claim it. The first person to ask gets it assigned; others please pick another issue (or review the open PR). First-time contributors: one issue at a time. If an assigned issue has no activity for 7 days, a maintainer may offer it to someone else. Questions are welcome in the issue thread.
