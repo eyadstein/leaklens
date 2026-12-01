@@ -1438,9 +1438,18 @@ def main(argv=None) -> int:
     tr = te = None
     if a.train and use_scale:
         token = CancelToken()
-        total_input = Path(a.train).stat().st_size + (
-            Path(test_path).stat().st_size if test_path else 0
-        )
+        # Path errors must not escape as a traceback here: the engine translates
+        # its own failures, but this size probe runs before it is called.
+        try:
+            total_input = Path(a.train).stat().st_size + (
+                Path(test_path).stat().st_size if test_path else 0
+            )
+        except OSError as exc:
+            print(
+                f"leaklens: cannot read dataset {exc.filename or a.train}: {exc}",
+                file=sys.stderr,
+            )
+            return 2
         last_report = [0.0]
 
         def report_progress(rows: int, done: int) -> None:
@@ -1494,6 +1503,11 @@ def main(argv=None) -> int:
             tr = _read_dataset(a.train)
         except ImportError as e:
             p.error(str(e))
+        except (OSError, ValueError) as exc:
+            # A wrong path or an unreadable file used to reach pandas as a
+            # traceback and exit 1, which a CI gate reads as "leakage found".
+            print(f"leaklens: cannot read dataset {a.train}: {exc}", file=sys.stderr)
+            return 2
         # A typo used to reach a detector as a KeyError traceback and exit 1,
         # which reads as "leakage found". Name the column and exit 2 instead.
         for column, label in ((target, "target"), (time_col, "time")):
@@ -1509,6 +1523,12 @@ def main(argv=None) -> int:
                 te = _read_dataset(test_path)
             except ImportError as e:
                 p.error(str(e))
+            except (OSError, ValueError) as exc:
+                print(
+                    f"leaklens: cannot read dataset {test_path}: {exc}",
+                    file=sys.stderr,
+                )
+                return 2
             if time_col and time_col not in te.columns:
                 print(
                     f"leaklens: time column {time_col!r} not found in {test_path}",

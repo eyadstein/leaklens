@@ -187,6 +187,47 @@ def test_cli_unknown_time_column_exits_two_in_either_file(tmp_path, capsys):
     assert f"not found in {test}" in capsys.readouterr().err
 
 
+def test_cli_missing_dataset_exits_two_without_a_traceback(tmp_path, capsys):
+    missing = tmp_path / "nope.csv"
+    assert main([str(missing), "--target", "y"]) == 2
+    err = capsys.readouterr().err
+    assert "cannot read dataset" in err
+    assert str(missing) in err
+    assert "Traceback" not in err
+
+
+def test_cli_missing_test_dataset_exits_two(tmp_path, capsys):
+    train = tmp_path / "train.csv"
+    pd.DataFrame({"v": [1, 2], "y": [0, 1]}).to_csv(train, index=False)
+    absent = tmp_path / "absent.csv"
+    assert main([str(train), "--test", str(absent), "--target", "y"]) == 2
+    err = capsys.readouterr().err
+    assert "cannot read dataset" in err and str(absent) in err
+
+
+def test_cli_unreadable_dataset_exits_two(tmp_path, capsys):
+    empty = tmp_path / "empty.csv"
+    empty.write_text("", encoding="utf-8")
+    assert main([str(empty), "--target", "y"]) == 2
+    err = capsys.readouterr().err
+    assert "cannot read dataset" in err
+    assert "Traceback" not in err
+
+
+def test_cli_streaming_missing_dataset_exits_two(tmp_path, capsys):
+    train = tmp_path / "train.csv"
+    pd.DataFrame({"v": [1, 2], "y": [0, 1]}).to_csv(train, index=False)
+    missing = tmp_path / "nope.csv"
+
+    assert main([str(missing), "--target", "y", "--stream", "always"]) == 2
+    assert "cannot read dataset" in capsys.readouterr().err
+
+    argv = [str(train), "--target", "y", "--stream", "always"]
+    assert main([*argv, "--test", str(missing)]) == 2
+    err = capsys.readouterr().err
+    assert "cannot read dataset" in err and str(missing) in err
+
+
 def test_score_and_cli(tmp_path):
     d = _df()
     d["leak"] = d["y"] * 2.0

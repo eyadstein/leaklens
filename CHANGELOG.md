@@ -17,6 +17,11 @@
   now state that an upload above 1 MiB uses a per-request temporary file.
   `LIVE_SCANNING.md` documents authentication duties, HTTPS, trusted headers and
   the process-local limits; the API still has no client authentication.
+- **A wrong dataset path is an input error, not a leak.** `leaklens nope.csv`
+  failed inside pandas with a traceback and exited 1, which a CI gate reads as
+  "leakage found". A missing `--test` file, a directory, an empty file and
+  malformed JSON did the same. All of them now print one line naming the file and
+  exit 2, matching the documented input contract and `--scan`.
 
 ## 0.14.0
 
