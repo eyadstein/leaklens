@@ -26,7 +26,12 @@ Pick one, comment to claim it, then open a PR. The filters below are live:
 - [Easy bugs](https://github.com/eyadstein/leaklens/issues?q=is%3Aissue+is%3Aopen+label%3Abug+label%3A%22difficulty%3A+easy%22) — 3 open
 
 A documentation fix is the fastest first PR: edit the file, run `pytest -q` and
-`leaklens --scan leaklens`, and open it. A new detector needs two tests — one that
+`leaklens --scan leaklens`, and open it. A new detector needs two tests - one that
 plants the leak and one that shows the clean case staying quiet.
+
+Not a code contribution? [docs/FEEDBACK.md](docs/FEEDBACK.md) covers reporting a
+finding you believe is wrong, a leak that was missed, or a slow scan - and how
+those reports are prioritised. A reproducible report is worth more than a patch
+if the patch fixes the wrong thing.
 ## Claiming an issue
 Comment on the issue to claim it. The first person to ask gets it assigned; others please pick another issue (or review the open PR). First-time contributors: one issue at a time. If an assigned issue has no activity for 7 days, a maintainer may offer it to someone else. Questions are welcome in the issue thread.

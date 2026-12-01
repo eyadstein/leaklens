@@ -1,8 +1,11 @@
 ---
 name: Bug report
-about: Something wrong, a crash, or a false positive / false negative finding
+about: A crash, a wrong exit code, or a technically incorrect result
 labels: bug
 ---
+
+<!-- A finding you believe is wrong has its own template: "False positive".
+     A leak that should have been caught has "Missed leakage". -->
 
 **What happened**
 

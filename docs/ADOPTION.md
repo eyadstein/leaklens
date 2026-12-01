@@ -28,6 +28,31 @@ contributors, and a seeded backlog is not demand.
 | Top referrers | `github.com` 80, `typst.app` 5 | Almost no external referrer. | Any community traction. |
 | Top paths | repo root 151, `/pulls` 55, `/commits/main` 28 | Visitors arrive from PR activity. | A documentation funnel. |
 
+## Observation 2026-12-01 (after the launch announcement)
+
+Read at 2026-12-01T20:05Z, the evening after
+[Discussion #657](https://github.com/eyadstein/leaklens/discussions/657) was
+published to Announcements. Only that one channel is live: LinkedIn, dev.to,
+Hacker News and Reddit are prepared but unpublished, so a flat line here measures
+the repository's own audience, not the campaign.
+
+| Signal | 2026-11-25 | 2026-12-01 | Note |
+|---|---:|---:|---|
+| Stars | 3 | 3 | unchanged |
+| Forks | 24 | 25 | 25 vs 3 stars is not 25 users |
+| Watchers | 1 | 1 | the maintainer |
+| Open issues | 441 | 442 | no external issue has ever been opened |
+| Discussions / comments / reactions | 1 / 0 / 0 | 2 / 0 / 0 | the second discussion is ours |
+| Views, 14 days | 459 / 19 unique | 336 / 21 unique | the window rolled forward |
+| Clones, 14 days | 1,755 / 234 unique | 1,580 / 200 unique | CI and bots dominate |
+| Referrers | `github.com` 80, `typst.app` 5 | `github.com` 60, `eyadstein.github.io` 1 | one click from the project site |
+| PyPI, last day / week / month | 11 / 141 / 610 | unavailable (HTTP 429) | re-read with `FOLLOWUP_7_DAYS.md` |
+
+Open PRs: one, from an outside contributor (`ci(release): validate citation
+release date`, #652). No merged outside contribution yet.
+
+This is the reference point the 7-, 14- and 30-day follow-ups compare against.
+
 ## First-run audit
 
 Observed, from the repository:
@@ -45,15 +70,20 @@ Observed, from the repository:
 - The docs site is live at <https://eyadstein.github.io/leaklens/> and is built
   from `docs/` on `main`; CI runs `scripts/build_site.py --check`.
 
-Gaps that a new user meets before they meet the product:
+Gaps that a new user meets before they meet the product, re-checked on
+2026-12-01 against the released 0.14.0:
 
-1. The quick start does not show what a *clean* scan of a real repository looks
-   like, so a first-time user cannot tell "nothing found" from "not working".
-2. There is no single page that says which detector to use for which artifact
-   (dataset file vs notebook vs SQL vs images); the information is spread across
-   `docs/DETECTORS.md`, the README and eight engine docs.
-3. The generated site has no tutorial that starts from a failing CI run and ends
-   at a passing one, which is the workflow the exit code is designed for.
+1. ~~The quick start does not show what a *clean* scan looks like.~~ **Closed.**
+   The README shows the same table before and after the fix, and
+   `leaklens examples/data/clean_transactions.csv` prints `100/100` and exits 0
+   (reproduced in a clean virtualenv, not taken from the docs).
+2. ~~There is no single page that says which detector to use for which
+   artifact.~~ **Closed.** The docs site carries a "Which audit should I run?"
+   section that maps artifact to command.
+3. **Open.** The generated site has no tutorial that starts from a failing CI run
+   and ends at a passing one, which is the workflow the exit code is designed
+   for. It stays open until someone asks for it or a test session gets stuck
+   there.
 
 ## Discovery audit
 

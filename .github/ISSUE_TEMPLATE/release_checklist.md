@@ -29,4 +29,5 @@ title: "Release vX.Y.Z"
 
 - [ ] Confirm the new version is available on [PyPI](https://pypi.org/project/leaklens-ml/).
 - [ ] Install the published package in a clean environment and verify `leaklens --version`.
+- [ ] In that same install, run `leaklens init` and confirm the printed `rev:` is the version just released. It is a constant in `cli.py`, not derived, and 0.14.0 shipped it pointing at `v0.13.0`.
 - [ ] Confirm the release notes and documentation link to the correct version.
