@@ -7,6 +7,7 @@ import signal
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from dataclasses import replace
 from pathlib import Path
@@ -67,6 +68,21 @@ def _write_graph(graph, path: str, fmt: str | None) -> None:
     else:
         text = json.dumps(graph.to_dict(), indent=2) + "\n"
     Path(path).write_text(text, encoding="utf-8", newline="\n")
+
+
+def _write_report(path: str, payload: str, label: str) -> bool:
+    """Write a report file, naming an unwritable path instead of raising.
+
+    A report path that cannot be written is an execution error, so the caller
+    exits 2; the traceback would otherwise escape as exit 1, which means
+    "leakage found".
+    """
+    try:
+        Path(path).write_text(payload, encoding="utf-8")
+    except OSError as exc:
+        print(f"leaklens: cannot write {label} {path}: {exc}", file=sys.stderr)
+        return False
+    return True
 
 
 def _severity_label(severity: str) -> str:
@@ -237,7 +253,11 @@ def init(argv) -> int:
     path = Path(a.dir) / ".leaklens.toml"
     if path.exists() and not a.force:
         p.error(f"{path} already exists (use --force to overwrite)")
-    path.write_text(STARTER_CONFIG, encoding="utf-8")
+    try:
+        path.write_text(STARTER_CONFIG, encoding="utf-8")
+    except OSError as exc:
+        print(f"leaklens init: cannot write {path}: {exc}", file=sys.stderr)
+        return 2
     print(f"Wrote {path}")
     print(
         "\nAdd this to .pre-commit-config.yaml to scan notebooks and scripts on every commit:\n"
@@ -261,6 +281,8 @@ def workspace(argv) -> int:
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-open", action="store_true", help="do not open a browser")
     a = p.parse_args(argv)
+    if not 0 <= a.port <= 65535:
+        p.error(f"--port must be between 0 and 65535, got {a.port}")
     root = Path(a.dir).resolve()
     if not root.is_dir():
         p.error(f"{root} is not a folder")
@@ -307,6 +329,10 @@ def images(argv) -> int:
         p.error("--max-distance must be between 0 and 64")
     if a.samples < 0:
         p.error("--samples must be non-negative")
+    # A missing folder used to scan as zero images and report a clean run.
+    for label, value in (("train", a.train_dir), ("test", a.test_dir)):
+        if not Path(value).is_dir():
+            p.error(f"{label} folder not found: {value}")
 
     from .images import analyze_images
 
@@ -805,7 +831,7 @@ def doctor(argv) -> int:
         "leaklens_version": __version__,
         "leaklens_location": __file__,
         "cli_available": True,
-        "entry_point": "leaklens:main",
+        "entry_point": "leaklens:run",
         "required_ok": all(_import_ok(m) for m in ("pandas", "numpy", "sklearn")),
         "extras": {extra: _import_ok(m) for extra, m in EXTRAS.items()},
         "extras_available": [],
@@ -1560,10 +1586,10 @@ def main(argv=None) -> int:
         rep["audit"] = audit(tr, target)
         if a.arena:
             try:
-                from .arena import run
+                from .arena import run as run_arena
             except ImportError:
                 p.error('install extras: pip install -e ".[arena]"')
-            res = run(tr, target, time_col, a.out, a.tracking_uri)
+            res = run_arena(tr, target, time_col, a.out, a.tracking_uri)
             rep["arena"] = res.round(4).to_dict("records")
     for source in scan_targets:
         try:
@@ -1606,6 +1632,24 @@ def main(argv=None) -> int:
         monitoring_report = audit_monitoring(a.monitoring_report, root=Path.cwd())
         fs += monitoring_report.findings
         rep["monitoring"] = monitoring_report.to_dict()
+        # Silence here read as "the report was used". Drift stays diagnostic, so
+        # this warns without touching the score or the exit code.
+        if monitoring_report.skipped:
+            reasons = ", ".join(
+                f"{reason} x{count}"
+                for reason, count in sorted(monitoring_report.skipped.items())
+            )
+            if monitoring_report.reports:
+                print(
+                    f"leaklens: skipped monitoring metric(s): {reasons}",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    f"leaklens: ignored monitoring report(s): {reasons}; "
+                    "each must be a drift/skew JSON report inside the working directory",
+                    file=sys.stderr,
+                )
 
     sections = assemble.build(
         fs,
@@ -1830,39 +1874,43 @@ def main(argv=None) -> int:
             f"Wrote baseline {written} ({len(baseline_doc.entries)} findings)",
             file=sys.stderr,
         )
+    # An unwritable report path is an execution error, not a finding: leaving it
+    # unguarded exited 1, which CI reads as "leakage found". The payload is built
+    # before the write, so a rendering bug stays visible instead of being blamed
+    # on the path.
     if sarif_path:
         from .sarif import to_sarif
 
-        with open(sarif_path, "w", encoding="utf-8") as fh:
-            json.dump(
-                to_sarif(
-                    fs,
-                    a.train or ".",
-                    outcome=outcome,
-                    graph_snapshot=graph_snapshot,
-                    graph_diff=graph_diff,
-                ),
-                fh,
-                indent=2,
-            )
+        payload = json.dumps(
+            to_sarif(
+                fs,
+                a.train or ".",
+                outcome=outcome,
+                graph_snapshot=graph_snapshot,
+                graph_diff=graph_diff,
+            ),
+            indent=2,
+        )
+        if not _write_report(sarif_path, payload, "SARIF report"):
+            return 2
     if html_path:
         from .report import render
 
-        with open(html_path, "w", encoding="utf-8") as fh:
-            fh.write(render(rep))
+        if not _write_report(html_path, render(rep), "HTML report"):
+            return 2
     if badge_path:
         s = rep["trust_score"]
         col = "brightgreen" if s >= 85 else "yellow" if s >= 60 else "red"
-        with open(badge_path, "w", encoding="utf-8") as fh:
-            json.dump(
-                {
-                    "schemaVersion": 1,
-                    "label": "leakage trust",
-                    "message": f"{s}/100",
-                    "color": col,
-                },
-                fh,
-            )
+        payload = json.dumps(
+            {
+                "schemaVersion": 1,
+                "label": "leakage trust",
+                "message": f"{s}/100",
+                "color": col,
+            }
+        )
+        if not _write_report(badge_path, payload, "badge"):
+            return 2
     if a.graph_out and evidence_graph is not None:
         try:
             _write_graph(evidence_graph, a.graph_out, a.graph_format)
@@ -2138,3 +2186,26 @@ def main(argv=None) -> int:
             )
             print(res.round(4).to_string(index=False))
     return 1 if gate else 0
+
+
+def run() -> int:
+    """Process entry point: keep crashes and Ctrl+C out of the leakage codes.
+
+    ``main`` is deliberately left bare, so a test still raises on a programming
+    error instead of asserting a quieter code. Only a real invocation maps an
+    unexpected exception onto exit 2 after printing the traceback it came from.
+    """
+    try:
+        return main()
+    except KeyboardInterrupt:
+        print("leaklens: interrupted", file=sys.stderr)
+        return 130
+    except Exception:  # noqa: BLE001 - the traceback is printed, not swallowed
+        traceback.print_exc()
+        print(
+            "leaklens: internal error. The traceback above is a bug, not a "
+            "finding; please report it with the LeakLens version and the "
+            "command you ran.",
+            file=sys.stderr,
+        )
+        return 2

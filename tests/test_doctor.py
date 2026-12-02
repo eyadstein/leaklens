@@ -32,7 +32,7 @@ def test_doctor_json_shape(capsys):
     }
     assert "extras_available" in data
     assert data["config_valid"] is True
-    assert data["entry_point"] == "leaklens:main"
+    assert data["entry_point"] == "leaklens:run"
 
 
 def test_doctor_help(capsys):

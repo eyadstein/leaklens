@@ -22,6 +22,35 @@
   "leakage found". A missing `--test` file, a directory, an empty file and
   malformed JSON did the same. All of them now print one line naming the file and
   exit 2, matching the documented input contract and `--scan`.
+- **An execution error no longer exits 1.** `--sarif`, `--html` and `--badge`
+  wrote their report unguarded, so an unwritable path raised `PermissionError`
+  and exited 1 — CI reads that as "leakage found". They now print one line and
+  exit 2, and a writable path still reaches the gate as before. `leaklens init`
+  into a missing folder and `leaklens workspace --port 99999` were the same
+  class of defect and now exit 2 with a message instead of a traceback.
+- **A crash is exit 2, Ctrl+C is 130.** The installed entry point
+  (`leaklens.cli:run`) maps an unexpected exception onto exit 2 while still
+  printing the traceback, and maps `KeyboardInterrupt` onto 130. `main()` itself
+  is unchanged, so tests still raise on a programming error.
+- **An ignored `--monitoring-report` is announced.** A report that was missing,
+  unreadable, malformed or outside the working directory was silently dropped;
+  it now prints one stderr line naming the reason. The finding set, trust score
+  and exit code are unchanged — the engine stays diagnostic.
+- **A release tag that is not on origin fails with a diagnostic.** The Release
+  workflow fetched `refs/tags/$TAG` directly, so a typo'd or unpushed tag failed
+  with `fatal: couldn't find remote ref` and exit 128. A
+  `git ls-remote --exit-code --tags origin` guard now names the problem first;
+  annotated and lightweight tags are unaffected.
+- **`leaklens images` on a missing folder is an input error.** A mistyped train
+  or test folder scanned as zero images, printed "No leakage found." and exited
+  0. Both folders are now checked, matching `leaklens splits`.
+- **nbformat 3 notebooks are scanned.** The scanner read only `nb["cells"]`, so
+  an older notebook — which stores code under `worksheets[*]["cells"][*]["input"]`
+  — produced no findings and exited 0. Both layouts are read now, and a v3
+  notebook returns the same findings as its v4 equivalent.
+- **README documents the exit-code contract** — `0` clean, `1` gate failed,
+  `2` could not run, `130` interrupted — including the `doctor` exception, so
+  input errors are never read as findings.
 
 ## 0.14.0
 

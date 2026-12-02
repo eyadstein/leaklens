@@ -1343,15 +1343,35 @@ def scan_file(path) -> list[Finding]:
         nb = json.loads(txt)
     except ValueError as e:
         return [Finding("low", "parse_error", str(p), str(e))]
+    if not isinstance(nb, dict):
+        return [Finding("low", "parse_error", str(p), "notebook JSON is not an object")]
     parts, cells, line = [], [], 1
     executed = []
-    for i, c in enumerate(nb.get("cells", [])):
-        if c.get("cell_type") != "code":
+    # nbformat 3 nests cells under worksheets and stores the source in "input";
+    # reading only nb["cells"] made an old notebook look like an empty, clean one.
+    raw_cells = nb.get("cells")
+    if raw_cells is None:
+        worksheets = nb.get("worksheets")
+        raw_cells = (
+            [
+                c
+                for ws in worksheets
+                if isinstance(ws, dict)
+                for c in (ws.get("cells") or [])
+                if isinstance(c, dict)
+            ]
+            if isinstance(worksheets, list)
+            else None
+        )
+    if not isinstance(raw_cells, list):
+        return [Finding("low", "parse_error", str(p), "notebook has no cell list")]
+    for i, c in enumerate(raw_cells):
+        if not isinstance(c, dict) or c.get("cell_type") != "code":
             continue
-        count = c.get("execution_count")
+        count = c.get("execution_count", c.get("prompt_number"))
         if isinstance(count, int) and not isinstance(count, bool):
             executed.append((i, count))
-        src = c.get("source", "")
+        src = c.get("source", c.get("input", ""))
         if isinstance(src, list):
             src = "".join(src)
         lines = []

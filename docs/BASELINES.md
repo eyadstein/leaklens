@@ -134,7 +134,7 @@ Suppression never edits the underlying finding: the fingerprint, kind, severity,
 |---|---|
 | an **active** (not suppressed) high-severity finding | 1 |
 | trust score below `--fail-under` | 1 |
-| `--fail-on-new` and at least one new finding | 1 |
+| `--fail-on-new` and at least one new non-diagnostic finding | 1 |
 | suppressed high findings only (no other failure) | 0 |
 | invalid baseline, suppression or configuration | 2 |
 | usage error (bad arguments) | 2 |

@@ -22,6 +22,7 @@ title: "Release vX.Y.Z"
 ## Publish
 
 - [ ] Create a `vX.Y.Z` tag for the release commit on `main`.
+- [ ] Push the tag to `origin`. A manual `workflow_dispatch` run publishes only a tag that is already on origin; an absent or misspelled tag fails at "Validate tag, version, and main history" with `::error::Release tag … is not on origin`, not with a raw `git fetch` failure.
 - [ ] Create and publish the GitHub release using that tag.
 - [ ] Confirm the Release workflow completes successfully and publishes to PyPI.
 

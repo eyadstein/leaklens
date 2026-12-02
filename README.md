@@ -287,6 +287,17 @@ leaklens --scan . --intelligence --graph-out evidence.mmd
 
 `leaklens --help` lists every flag and default; [docs/CONFIGURATION.md](docs/CONFIGURATION.md) lists the same options as configuration keys.
 
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The audit ran and the gate passed. |
+| `1` | The audit ran and the gate failed: a non-diagnostic high-severity finding, a trust score below `--fail-under`, or `--fail-on-new` with a new non-diagnostic finding. Diagnostic findings never fail it. `splits` and `images` use `1` for an overlap finding; `text` and `dl` use it only with `--fail-on-findings`. |
+| `2` | The command could not run: bad arguments, a missing/unreadable/malformed input, an invalid config or baseline, a resource limit, an unwritable report path, or a missing optional extra. |
+| `130` | Interrupted with Ctrl+C. |
+
+Only `1` means "leakage found"; an execution error never exits `1`, so CI can tell a broken command from a failing audit. An unexpected internal error prints its traceback and exits `2`, so report it rather than reading it as a finding. Two commands use `1` for their own result rather than leakage: `leaklens doctor` reports a problem with the install, and `leaklens verify` reports a manifest that failed verification.
+
 Datasets larger than the in-memory path are audited in chunks by the bounded-memory engine instead of being loaded whole. The CLI switches automatically for streamable inputs (CSV, TSV, JSON Lines, Parquet); `--stream always|never` overrides that, and the `[scale]` table sets the per-file, combined, row, column, field, record, memory, temp-disk and timeout budgets. The same engine backs large local files in `leaklens workspace`. Public uploads are unchanged and stay at 4 MiB by default; see [docs/LIVE_SCANNING.md](docs/LIVE_SCANNING.md) and [docs/WORKSPACE.md](docs/WORKSPACE.md).
 
 ## GitHub Action

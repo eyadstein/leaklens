@@ -539,3 +539,22 @@ def test_release_workflow_is_environment_gated_and_publishes_last():
     publish = text.index("pypa/gh-action-pypi-publish")
     assert publish > text.index("validate_release.py --sdist")
     assert publish > text.index("generate_sbom.py")
+
+
+def test_release_workflow_proves_the_tag_exists_before_using_it():
+    """An absent tag must name the problem, not print `fatal: ambiguous argument`.
+
+    A step that consumes ``$TAG`` before proving it exists — the fetch, or any
+    later date derivation — fails with a raw git error and exit 128. The order
+    below is the property: supply, then prove, then fetch, then use. The proof
+    needs ``origin``, so it must also come after the checkout.
+    """
+    text = _text("release.yml")
+    supplied = text.index("No release tag supplied.")
+    checkout = text.index("actions/checkout@")
+    on_origin = text.index("git ls-remote --exit-code --tags origin")
+    fetch = text.index("git fetch --no-tags origin")
+    metadata = text.index("validate_release.py --versions")
+
+    assert supplied < on_origin < fetch < metadata
+    assert checkout < on_origin, "origin is only configured after the checkout"

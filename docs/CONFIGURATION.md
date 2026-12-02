@@ -191,7 +191,7 @@ leaklens init mydir      # writes mydir/.leaklens.toml
 leaklens init mydir --force
 ```
 
-`init` refuses to overwrite an existing file unless `--force` is passed. The starter is entirely commented out, so it parses as an empty configuration and changes nothing until you enable a key. `leaklens doctor` validates `.leaklens.toml` against this schema; `leaklens doctor --config PATH` validates a specific file and exits 1 if it is invalid.
+`init` refuses to overwrite an existing file unless `--force` is passed. The target folder must already exist; a missing folder exits 2 rather than creating it. The starter is entirely commented out, so it parses as an empty configuration and changes nothing until you enable a key. `leaklens doctor` validates `.leaklens.toml` against this schema; `leaklens doctor --config PATH` validates a specific file and exits 1 if it is invalid.
 
 ## Security and portability
 

@@ -65,6 +65,12 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
+          # A tag that is not on origin used to fail the fetch below with a raw
+          # `fatal: couldn't find remote ref`; name the actual problem instead.
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Release tag $TAG is not on origin (push the tag first) or origin is unreachable."
+            exit 1
+          fi
           git fetch --no-tags origin \
             +refs/heads/main:refs/remotes/origin/main \
             "refs/tags/$TAG:refs/tags/$TAG"
