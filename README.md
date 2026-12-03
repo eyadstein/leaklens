@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/eyadstein/leaklens/main/docs/assets/banner.svg" alt="LeakLens: a lens inspecting a data, split and code pipeline and flagging a leak" width="100%">
 </p>
 
-# LeakLens
+# LeakLens — Python ML data leakage detection and auditing
 
 [العربية](docs/README.ar.md) | [日本語](docs/README.ja.md)
 
@@ -11,7 +11,7 @@
 [![PyPI](https://img.shields.io/pypi/v/leaklens-ml)](https://pypi.org/project/leaklens-ml/) [![Python](https://img.shields.io/pypi/pyversions/leaklens-ml)](https://pypi.org/project/leaklens-ml/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Find data leakage before it inflates your metrics.** LeakLens audits the three places leakage hides — datasets, train/test splits and the code that builds the model — with optional engines for SQL, images, text, deep learning and pipeline metadata. It then reports what is left after the leak is removed. Detection is deterministic, local and CPU-first: the scanner parses code without executing it, and no dataset row leaves your machine.
+**Find data leakage before it inflates your metrics.** LeakLens is a Python CLI and library (`pip install leaklens-ml`) that audits the three places leakage hides — datasets, train/test splits and the Python or notebook code that builds the model — with optional engines for SQL, images, text, deep learning and pipeline metadata. It reports each finding with a severity and a concrete fix, plus structured evidence when the detector can supply it, and what is left after the leak is removed. Detection is deterministic, local and CPU-first: the scanner parses code without executing it, and no dataset row leaves your machine. It is a first pass over the inputs it can read, not a proof that a dataset is leak-free.
 
 [Documentation](https://eyadstein.github.io/leaklens/docs.html) · [Website and demo](https://eyadstein.github.io/leaklens/) · [Changelog](CHANGELOG.md) · [Support](SUPPORT.md) · [Issues](https://github.com/eyadstein/leaklens/issues)
 
@@ -57,12 +57,33 @@ python -m pip install --upgrade leaklens-ml
 leaklens --scan .
 ```
 
-Audit a dataset, optionally against a held-out split and a time column:
+Audit a dataset by naming the label column. This creates a small synthetic CSV with one planted leak, so the first run has something real to find:
 
 ```sh
-leaklens train.csv --target label
-leaklens train.csv --test test.csv --target label --time date
+python -c "import numpy as np, pandas as pd; n=600; r=np.random.default_rng(0); d=pd.DataFrame({'txn_id':[f'T{i:05d}' for i in range(n)], 'amount':r.normal(60,15,n).round(2)}); d['refunded']=(r.random(n)<0.2).astype(int); d['chargeback_flag']=d['refunded']; d.to_csv('leak.csv', index=False)"
+leaklens leak.csv --target refunded
 ```
+
+```text
+LeakLens trust score: 50/100
+[HIGH] target_leakage :: chargeback_flag :: alone predicts target (roc_auc=1.000)
+[MEDIUM] id_like :: txn_id :: 100.0% unique values; one value per row
+1 high, 1 medium
+```
+
+`chargeback_flag` is the label copied into a feature, so the model looks perfect until the column is removed. Drop it, and drop `txn_id`, which is only a unique identifier, then re-run to see the clean result:
+
+```sh
+python -c "import pandas as pd; pd.read_csv('leak.csv').drop(columns=['chargeback_flag','txn_id']).to_csv('clean.csv', index=False)"
+leaklens clean.csv --target refunded
+```
+
+```text
+LeakLens trust score: 100/100
+No leakage found.
+```
+
+On your own data, run `leaklens your_dataset.csv --target your_label`; add `--test your_test.csv` for a held-out split and `--time your_date_column` for temporal checks. CSV, JSON and JSONL read out of the box; Parquet and Feather need `pyarrow` (`.[parquet]`/`.[feather]`) and Excel needs `openpyxl` (`.[excel]`).
 
 Nothing to install yet? The [interactive demo](https://eyadstein.github.io/leaklens/demo.html) replays real scanner output in the browser. It is prerecorded and no Python runs there; the CLI is the live audit.
 

@@ -5,11 +5,25 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "leaklens-ml"
 version = "0.14.0"
-description = "Audit datasets and ML pipelines for data leakage"
+description = "Audit Python ML datasets, train/test splits and pipelines for data leakage"
 readme = "README.md"
 license = "MIT"
 authors = [{name = "Eyad"}]
-keywords = ["data-leakage", "machine-learning", "mlops", "data-science", "scikit-learn", "static-analysis"]
+keywords = [
+  "data-leakage",
+  "leakage-detection",
+  "machine-learning",
+  "mlops",
+  "data-science",
+  "scikit-learn",
+  "static-analysis",
+  "dataset-audit",
+  "train-test-split",
+  "train-test-contamination",
+  "temporal-leakage",
+  "group-leakage",
+  "data-quality",
+]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -18,6 +32,7 @@ classifiers = [
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 requires-python = ">=3.10"
@@ -29,11 +44,14 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/eyadstein/leaklens"
+Homepage = "https://eyadstein.github.io/leaklens/"
 Documentation = "https://eyadstein.github.io/leaklens/docs.html"
-Issues = "https://github.com/eyadstein/leaklens/issues"
-Changelog = "https://github.com/eyadstein/leaklens/blob/main/CHANGELOG.md"
+Demo = "https://eyadstein.github.io/leaklens/demo.html"
 Source = "https://github.com/eyadstein/leaklens"
+Changelog = "https://github.com/eyadstein/leaklens/blob/main/CHANGELOG.md"
+Issues = "https://github.com/eyadstein/leaklens/issues"
+Discussions = "https://github.com/eyadstein/leaklens/discussions"
+Security = "https://github.com/eyadstein/leaklens/blob/main/SECURITY.md"
 
 [project.optional-dependencies]
 arena = ["mlflow>=2.9"]
