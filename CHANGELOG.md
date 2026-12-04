@@ -51,6 +51,11 @@
 - **README documents the exit-code contract** — `0` clean, `1` gate failed,
   `2` could not run, `130` interrupted — including the `doctor` exception, so
   input errors are never read as findings.
+- **The `[api]`/`[app]` extras survive FastAPI's telemetry change.** fastapi
+  0.165.x calls `opentelemetry._logs.get_logger(name, version, ...)`, which
+  `opentelemetry-api` 1.46.0 removed, so a fresh `pip install "leaklens-ml[api]"`
+  crashed on the first request. The extras cap `opentelemetry-api<1.46` until
+  fastapi adapts.
 - **Compressed text files on disk dispatch on the inner suffix.**
   `data.json.gz` and `data.tsv.gz` were treated as `.gz`, fell back to the CSV
   reader and failed or parsed garbage; `.tsv` also fell back to the comma
