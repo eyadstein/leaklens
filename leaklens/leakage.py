@@ -617,11 +617,15 @@ def feature_overlap(train, test, target=None, max_rows=50_000):
             .agg(set)
             .to_dict()
         )
+        # An unlabelled row is not evidence of a conflicting label: an empty
+        # label column in the test file used to turn every overlap into a
+        # conflict and fail the gate.
+        labelled = b[target].notna().to_numpy()
         test_labels = (
             pd.DataFrame(
                 {
-                    "hash": right[overlap].to_numpy(),
-                    "label": b.loc[overlap, target].astype(str).to_numpy(),
+                    "hash": right[overlap & labelled].to_numpy(),
+                    "label": b.loc[overlap & labelled, target].astype(str).to_numpy(),
                 }
             )
             .drop_duplicates()

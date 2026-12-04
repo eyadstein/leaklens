@@ -326,3 +326,48 @@ def test_unstreamable_test_file_keeps_the_in_memory_path(tmp_path, capsys):
     )
     assert code in (0, 1)
     assert "scale" not in payload
+
+
+def test_empty_target_in_streamed_input_is_an_input_error(tmp_path, capsys):
+    frame = _frame(400).assign(target=np.nan)
+    path = _write(frame, tmp_path, "empty.csv")
+    code, payload, err = _run(
+        capsys, [str(path), "--target", "target", "--stream", "always"]
+    )
+    assert code == 2
+    assert "has no values" in err
+    assert payload is None
+
+
+def test_empty_label_column_in_streamed_test_file_is_not_a_conflict(tmp_path, capsys):
+    train = tmp_path / "train.csv"
+    test = tmp_path / "test.csv"
+    pd.DataFrame({"x": [1, 1, 2, 2], "y": [0, 0, 1, 1]}).to_csv(train, index=False)
+    pd.DataFrame({"x": [1, 2], "y": [None, None]}).to_csv(test, index=False)
+    code, payload, _ = _run(
+        capsys,
+        [
+            str(train),
+            "--target",
+            "y",
+            "--test",
+            str(test),
+            "--stream",
+            "always",
+            "--json",
+        ],
+    )
+    assert code == 0
+    assert all("different label" not in item["detail"] for item in payload["findings"])
+
+
+def test_streamed_target_with_a_single_value_is_not_called_empty(tmp_path, capsys):
+    # cardinality is exact; a rounded null_rate of 1.0 is not.
+    frame = _frame(400).assign(target=np.nan)
+    frame.loc[0, "target"] = 1.0
+    path = _write(frame, tmp_path, "sparse.csv")
+    code, _payload, err = _run(
+        capsys, [str(path), "--target", "target", "--stream", "always", "--json"]
+    )
+    assert code in (0, 1)
+    assert "has no values" not in err

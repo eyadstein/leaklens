@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import functools
 import gzip
 import importlib.util
 import io
 import os
+import warnings
 import zipfile
 
 import pandas as pd
@@ -13,16 +15,34 @@ class DatasetLimitError(ValueError):
     """Raised when an uploaded dataset exceeds row or decompressed-size limits."""
 
 
+def _read_excel(source, **kwargs):
+    """Read the first sheet and name the sheets that were ignored."""
+    with pd.ExcelFile(source) as workbook:
+        sheets = list(workbook.sheet_names)
+    if len(sheets) > 1:
+        warnings.warn(
+            f"workbook has {len(sheets)} sheets; auditing {sheets[0]!r} only "
+            f"(ignored: {', '.join(sheets[1:])})",
+            UserWarning,
+            stacklevel=2,
+        )
+    if hasattr(source, "seek"):
+        source.seek(0)
+    return pd.read_excel(source, sheet_name=sheets[0], **kwargs)
+
+
 # suffix -> (pandas reader, module needed for that format, extra that provides it)
 _FORMATS = {
     ".csv": (pd.read_csv, None, None),
+    ".tsv": (functools.partial(pd.read_csv, sep="\t"), None, None),
     ".json": (pd.read_json, None, None),
     ".jsonl": (pd.read_json, None, None),
     ".ndjson": (pd.read_json, None, None),
     ".parquet": (pd.read_parquet, "pyarrow", "parquet"),
     ".feather": (pd.read_feather, "pyarrow", "feather"),
-    ".xlsx": (pd.read_excel, "openpyxl", "excel"),
+    ".xlsx": (_read_excel, "openpyxl", "excel"),
 }
+
 
 MAX_CONTAINER_UNCOMPRESSED_BYTES = 256 * 1024 * 1024  # 256 MiB
 
@@ -35,7 +55,16 @@ def _suffix(source, name) -> str:
     text = name if name is not None else str(source)
     dot = text.rfind(".")
     slash = max(text.rfind("/"), text.rfind("\\"))
-    return text[dot:].lower() if dot > slash else ""
+    if dot <= slash:
+        return ""
+    ext = text[dot:].lower()
+    if ext == ".gz":
+        # data.json.gz is JSON, not CSV: keep the inner suffix so dispatch and
+        # nrows behave, and let pandas infer the gzip layer from the path.
+        inner_dot = text[:dot].rfind(".")
+        if inner_dot > slash:
+            return text[inner_dot:dot].lower() + ext
+    return ext
 
 
 def _iter_file(source):
@@ -177,7 +206,8 @@ def read_dataset(source, name=None, max_rows=None):
     unbounded DataFrame. Exceeding a limit raises :class:`DatasetLimitError`.
     """
     ext = _suffix(source, name)
-    reader, module, extra = _FORMATS.get(ext, _FORMATS[".csv"])
+    inner = ext.removesuffix(".gz")
+    reader, module, extra = _FORMATS.get(ext) or _FORMATS.get(inner) or _FORMATS[".csv"]
     if module and not _available(module):
         raise ImportError(
             f'{ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
@@ -188,7 +218,7 @@ def read_dataset(source, name=None, max_rows=None):
         else getattr(source, "name", "upload") or "upload"
     )
     _check_stream_zip_and_gzip(source, display_name)
-    if ext in {".jsonl", ".ndjson"}:
+    if inner in {".jsonl", ".ndjson"}:
         try:
             if max_rows is None:
                 return reader(source, lines=True)
@@ -200,7 +230,7 @@ def read_dataset(source, name=None, max_rows=None):
         return df
     if max_rows is None:
         return reader(source)
-    effective = ext if ext in _FORMATS else ".csv"
+    effective = inner if inner in _FORMATS else ".csv"
     if effective == ".csv":
         df = reader(source, nrows=max_rows + 1)
     elif effective == ".json":

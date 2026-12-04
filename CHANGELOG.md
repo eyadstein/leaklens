@@ -51,6 +51,29 @@
 - **README documents the exit-code contract** — `0` clean, `1` gate failed,
   `2` could not run, `130` interrupted — including the `doctor` exception, so
   input errors are never read as findings.
+- **Compressed text files on disk dispatch on the inner suffix.**
+  `data.json.gz` and `data.tsv.gz` were treated as `.gz`, fell back to the CSV
+  reader and failed or parsed garbage; `.tsv` also fell back to the comma
+  reader. Both now use the right reader, and gzip decompression stays bounded by
+  the existing container check.
+- **A multi-sheet workbook says which sheet it read.** `.xlsx` still audits the
+  first sheet, but a workbook with more than one now warns with the sheet names
+  it ignored instead of looking like a complete audit.
+- **An empty `--scan` explains itself.** A folder with no `.py`/`.ipynb` files
+  printed only `100/100` and "No leakage found."; it now also prints that no
+  scannable source files were found, without changing the exit code.
+- **A rotated photo hashes once.** `dhash` ignored the EXIF orientation tag, so
+  the same photograph stored upright and sideways produced two different hashes
+  and a duplicate across a split was missed. A tagged image is now transposed
+  before hashing; an untagged image keeps its old hash.
+- **An all-empty target column is an input error.** A CSV whose label column was
+  never exported audited as `100/100` and exited 0; it now names the column and
+  exits 2, like a missing column.
+- **An unlabelled test file no longer fails the gate.** Every test row sharing a
+  feature vector with train was reported as carrying a conflicting label when
+  the test target column was empty, because an empty label compared unequal to
+  every real one. An unlabelled row is now left out of the conflict count, so
+  the overlap is still reported but the false `high` finding is gone.
 
 ## 0.14.0
 

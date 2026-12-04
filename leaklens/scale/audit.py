@@ -514,8 +514,12 @@ def _test_pass(
             hit = _contains(known_features, features)
             hits += int(hit.sum())
             if pair_file is not None and hit.any():
-                labels = _hash_series(chunk[plan.target].astype(str))
-                pair_file.append(pair_key(features[hit], labels[hit]))
+                # An unlabelled test row cannot conflict with a train label.
+                values = chunk[plan.target]
+                labelled = hit & values.notna().to_numpy(dtype=bool)
+                if labelled.any():
+                    labels = _hash_series(values[labelled].astype(str))
+                    pair_file.append(pair_key(features[labelled], labels))
         if group_file is not None:
             series = chunk[plan.group]
             mask = series.isna().to_numpy(dtype=bool)

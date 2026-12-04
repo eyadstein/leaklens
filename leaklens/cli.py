@@ -1517,6 +1517,15 @@ def main(argv=None) -> int:
         finally:
             if previous_handler is not None:
                 signal.signal(signal.SIGINT, previous_handler)
+        # Same all-empty guard as the in-memory path: the streaming engine
+        # reports a 100/100 for a target that was never exported. Cardinality is
+        # an exact count; null_rate is rounded for display.
+        if target and large.audit.get("cardinality", {}).get(target) == 0:
+            print(
+                f"leaklens: target column {target!r} has no values in {a.train}",
+                file=sys.stderr,
+            )
+            return 2
         fs += large.findings
         rep["audit"] = large.audit
         rep["missingness"] = large.missingness.to_dict()
@@ -1543,6 +1552,14 @@ def main(argv=None) -> int:
                     file=sys.stderr,
                 )
                 return 2
+        # An all-empty label column passes every detector and reports 100/100,
+        # which reads as a clean audit of a target that was never exported.
+        if target and not tr[target].notna().any():
+            print(
+                f"leaklens: target column {target!r} has no values in {a.train}",
+                file=sys.stderr,
+            )
+            return 2
         fs += scan(tr, target, threshold)
         if test_path:
             try:
@@ -2179,6 +2196,13 @@ def main(argv=None) -> int:
                 )
             )
         else:
+            if scan_targets:
+                for reason in _graph_completeness_reasons(
+                    scan_targets, fs, None, sql=sql_settings.enabled
+                ):
+                    if reason.startswith("no scannable source files under: "):
+                        where = reason.split(": ", 1)[1]
+                        print(f"No scannable source files under: {where}")
             print("No leakage found.")
         if res is not None:
             print(

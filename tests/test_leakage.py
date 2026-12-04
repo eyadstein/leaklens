@@ -170,6 +170,28 @@ def test_cli_unknown_target_column_exits_two_without_a_traceback(tmp_path, capsy
     assert "Traceback" not in err
 
 
+def test_cli_empty_target_column_exits_two(tmp_path, capsys):
+    path = tmp_path / "d.csv"
+    pd.DataFrame({"x": [1, 2, 3], "y": [None, None, None]}).to_csv(path, index=False)
+    assert main([str(path), "--target", "y"]) == 2
+    err = capsys.readouterr().err
+    assert "target column 'y' has no values" in err
+    assert "Traceback" not in err
+
+
+def test_cli_empty_target_in_test_file_is_not_a_label_conflict(tmp_path, capsys):
+    # An unlabelled test file must not turn every overlap into a conflict and
+    # fail the gate; the overlap is still reported, without the label claim.
+    train = tmp_path / "train.csv"
+    test = tmp_path / "test.csv"
+    pd.DataFrame({"x": [1, 1, 2, 2], "y": [0, 0, 1, 1]}).to_csv(train, index=False)
+    pd.DataFrame({"x": [1, 2], "y": [None, None]}).to_csv(test, index=False)
+
+    assert main([str(train), "--test", str(test), "--target", "y"]) == 0
+    out = capsys.readouterr().out
+    assert "different label" not in out
+
+
 def test_cli_unknown_time_column_exits_two_in_either_file(tmp_path, capsys):
     train = tmp_path / "train.csv"
     test = tmp_path / "test.csv"

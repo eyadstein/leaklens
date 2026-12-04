@@ -75,6 +75,16 @@ def _pil():
     )
 
 
+def _pil_ops():
+    return probe(
+        "PIL.ImageOps",
+        "images",
+        purpose="image checks",
+        label="Pillow",
+        error=ImageUnavailable,
+    )
+
+
 def dhash(path, size=8, *, budget=None) -> int:
     """Difference hash: size*size bits, set where a pixel is brighter than its right neighbour.
 
@@ -83,6 +93,7 @@ def dhash(path, size=8, *, budget=None) -> int:
     point for untrusted directories.
     """
     Image = _pil()
+    ImageOps = _pil_ops()
     p = Path(path)
     if p.stat().st_size > MAX_IMAGE_BYTES:
         raise ImageRefused("too_large")
@@ -104,11 +115,24 @@ def dhash(path, size=8, *, budget=None) -> int:
                 if pixels > MAX_IMAGE_PIXELS:
                     raise ImageRefused("too_many_pixels")
                 budget.check(pixels)
-                with (
-                    im.convert("L") as gray,
-                    gray.resize((size + 1, size), Image.Resampling.LANCZOS) as small,
-                ):
-                    g = np.asarray(small, dtype=np.int16)
+                # A phone writes the pixels sideways and an orientation tag that
+                # says how to turn them upright; without this, one photo has two
+                # hashes (#615). Transpose only when tagged, to avoid a copy.
+                rotated = None
+                try:
+                    if im.getexif().get(0x0112, 1) not in (None, 1):
+                        rotated = ImageOps.exif_transpose(im)
+                    source = im if rotated is None else rotated
+                    with (
+                        source.convert("L") as gray,
+                        gray.resize(
+                            (size + 1, size), Image.Resampling.LANCZOS
+                        ) as small,
+                    ):
+                        g = np.asarray(small, dtype=np.int16)
+                finally:
+                    if rotated is not None:
+                        rotated.close()
                 budget.add(pixels)
     except (Image.DecompressionBombWarning, Image.DecompressionBombError):
         raise ImageRefused("decompression_bomb") from None

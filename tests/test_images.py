@@ -40,6 +40,37 @@ def test_dhash_is_64_bits_and_stable(splits):
     assert h == dhash(train / "cats" / "0.png")
 
 
+def test_exif_orientation_does_not_change_the_hash(tmp_path):
+    # A phone keeps the pixels sideways and tags the orientation. One photo must
+    # hash once, however it was stored (#615).
+    rng = np.random.default_rng(7)
+    pixels = rng.integers(0, 256, (48, 32, 3), dtype=np.uint8)
+    upright = tmp_path / "upright.png"
+    Image.fromarray(pixels).save(upright)
+
+    exif = Image.Exif()
+    exif[0x0112] = 6  # rotate 90° clockwise on display
+    sideways = tmp_path / "sideways.png"
+    Image.fromarray(np.rot90(pixels, 1)).save(sideways, exif=exif)
+
+    assert dhash(sideways) == dhash(upright)
+
+
+def test_untagged_image_keeps_its_hash(tmp_path, monkeypatch):
+    # The orientation step must not shift the hash of an ordinary image.
+    upright = tmp_path / "plain.png"
+    _picture(3).save(upright)
+    before = dhash(upright)
+
+    from PIL import ImageOps
+
+    def boom(*args, **kwargs):
+        raise AssertionError("exif_transpose called for an untagged image")
+
+    monkeypatch.setattr(ImageOps, "exif_transpose", boom)
+    assert dhash(upright) == before
+
+
 def test_near_duplicate_found_distinct_not(splits):
     train, test = splits
     fs, pairs, stats = image_overlap(train, test)

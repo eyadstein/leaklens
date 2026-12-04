@@ -107,6 +107,59 @@ def test_json_lines_input_supported(tmp_path, suffix):
         read_dataset(path, max_rows=1)
 
 
+def test_gzipped_json_is_not_read_as_csv(tmp_path):
+    expected = pd.DataFrame({"feature": [1, 2, 3], "target": [0, 1, 0]})
+    path = tmp_path / "data.json.gz"
+    expected.to_json(path, orient="records", compression="gzip")
+
+    assert read_dataset(path).equals(expected)
+
+
+def test_gzipped_tsv_is_read_with_a_tab_separator(tmp_path):
+    expected = pd.DataFrame({"feature": [1, 2], "target": [0, 1]})
+    path = tmp_path / "data.tsv.gz"
+    expected.to_csv(path, sep="\t", index=False, compression="gzip")
+
+    assert read_dataset(path).equals(expected)
+
+
+def test_gzipped_csv_still_reads(tmp_path):
+    expected = pd.DataFrame({"feature": [1, 2], "target": [0, 1]})
+    path = tmp_path / "data.csv.gz"
+    expected.to_csv(path, index=False, compression="gzip")
+
+    assert read_dataset(path).equals(expected)
+
+
+def test_multi_sheet_workbook_names_the_sheet_it_reads(tmp_path, recwarn):
+    pytest.importorskip("openpyxl")
+    path = tmp_path / "book.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame({"x": [1, 2], "y": [0, 1]}).to_excel(
+            writer, sheet_name="train", index=False
+        )
+        pd.DataFrame({"x": [9], "y": [1]}).to_excel(
+            writer, sheet_name="extra", index=False
+        )
+
+    df = read_dataset(path)
+
+    assert list(df.columns) == ["x", "y"]
+    assert len(df) == 2
+    messages = [str(item.message) for item in recwarn.list]
+    assert any("train" in message and "extra" in message for message in messages)
+
+
+def test_single_sheet_workbook_does_not_warn(tmp_path, recwarn):
+    pytest.importorskip("openpyxl")
+    path = tmp_path / "book.xlsx"
+    pd.DataFrame({"x": [1, 2], "y": [0, 1]}).to_excel(path, index=False)
+
+    read_dataset(path)
+
+    assert not [item for item in recwarn.list if "sheets" in str(item.message)]
+
+
 @pytest.mark.parametrize("suffix", ["jsonl", "ndjson"])
 def test_malformed_json_lines_names_input_file(tmp_path, suffix):
     path = tmp_path / f"broken.{suffix}"

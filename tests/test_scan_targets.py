@@ -79,6 +79,27 @@ def test_directory_with_only_unsupported_files_is_a_valid_empty_scan(tmp_path, c
     assert "No leakage found" in capsys.readouterr().out
 
 
+def test_empty_scan_says_no_source_files(tmp_path, capsys):
+    assert main(["--scan", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "No scannable source files under" in out
+    assert "nothing was scanned" not in out
+    assert out.splitlines()[-1] == "No leakage found."
+
+
+def test_pipeline_only_scan_does_not_claim_nothing_was_scanned(tmp_path, capsys):
+    (tmp_path / "requirements.txt").write_text("numpy==1.26.4\n", encoding="utf-8")
+    assert main(["--scan", str(tmp_path), "--pipeline"]) == 0
+    out = capsys.readouterr().out
+    assert "nothing was scanned" not in out
+
+
+def test_populated_scan_does_not_claim_nothing_was_scanned(tmp_path, capsys):
+    (tmp_path / "clean.py").write_text(CLEAN, encoding="utf-8")
+    assert main(["--scan", str(tmp_path)]) == 0
+    assert "No scannable source files under" not in capsys.readouterr().out
+
+
 def test_clean_scan_without_findings_exits_zero(tmp_path, capsys):
     clean = tmp_path / "clean.py"
     clean.write_text(CLEAN, encoding="utf-8")

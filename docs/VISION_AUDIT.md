@@ -42,6 +42,8 @@ every file passes the [M-S5 decode budgets](IMAGE_DECODE_BUDGETS.md) before it i
 
 - Signature: the existing 8x8 difference hash (64 bits, `images.dhash`). Grayscale gradient
   direction, so colour is ignored except as it changes luminance.
+- Orientation: a valid EXIF orientation tag is applied before the hash, so one photo has one hash
+  whether it was stored upright or sideways. An untagged image is hashed as before.
 - Distance: Hamming distance between the two 64-bit hashes (`images.hamming`).
 - Threshold: **6 bits**, calibrated in [VISION_BENCHMARK.md](VISION_BENCHMARK.md) from generated
   families; the sweep and the trade-off are published there, not asserted here.
