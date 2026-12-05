@@ -20,6 +20,7 @@ paths and stack traces never reach the client.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import math
 import os
@@ -72,6 +73,7 @@ from .leakage import (
 )
 from .missingness import audit_missingness
 from .ratelimit import SlidingWindowLimiter
+from .readers import duplicate_header_positions
 from .report import render
 from .report_schema import REPORT_SCHEMA_URL
 from .scale.budget import CancelToken, ProgressFn, ResourceBudget, ScaleError
@@ -301,10 +303,13 @@ def _error(
     message: str,
     *,
     headers: dict[str, str] | None = None,
+    details: dict[str, Any] | None = None,
 ) -> JSONResponse:
     merged = {**_SECURITY_HEADERS, "X-Request-ID": secrets.token_hex(8)}
     merged.update(headers or {})
-    payload = {"error": {"code": code, "message": message}}
+    error = {"code": code, "message": message}
+    error.update(details or {})
+    payload = {"error": error}
     return JSONResponse(status_code=status_code, content=payload, headers=merged)
 
 
@@ -624,6 +629,20 @@ def run_audit_job(
     include_graph_snapshot: bool = False,
 ) -> dict[str, Any]:
     started = time.perf_counter()
+    positions = duplicate_header_positions(
+        io.BytesIO(upload.data), upload.filename
+    ).get(target)
+    if positions:
+        listed = ", ".join(str(index) for index in positions)
+        raise UploadRejected(
+            f"The target column '{target}' matches {len(positions)} columns at "
+            f"positions {listed}. Rename the duplicate columns or choose a unique "
+            "target; the CLI can audit the first occurrence with "
+            "--allow-duplicate-headers.",
+            422,
+            "ambiguous_target",
+            details={"column": target, "positions": list(positions)},
+        )
     df = read_guarded_dataset(upload, limits, target, require_target=True)
     test_df = None
     if test_upload is not None:
@@ -1047,6 +1066,7 @@ def create_app(
             exc.code,
             exc.message,
             headers=_cors_headers(request.scope, settings),
+            details=exc.details,
         )
 
     @app.exception_handler(ScanBusy)

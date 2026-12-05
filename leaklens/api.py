@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 from dataclasses import replace
 from functools import lru_cache
@@ -13,6 +14,7 @@ import pandas as pd
 
 try:
     from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+    from fastapi.responses import JSONResponse
     from pydantic import BaseModel
 except ImportError as exc:  # core-only install: name the extra, keep ImportError
     raise ImportError(
@@ -34,12 +36,48 @@ from .intelligence import (
 from .leakage import scan
 from .missingness import audit_missingness
 from .policy import apply_policy, parse_baseline, parse_suppressions
-from .readers import DatasetLimitError, read_dataset
+from .readers import DatasetLimitError, duplicate_header_positions, read_dataset
 from .scanner import scan_source
 from .sqlscan import SqlDialectError, SqlUnavailable, scan_sql
 from .suppression import SuppressionError
 
 app = FastAPI(title="LeakLens", version=__version__)
+_log = logging.getLogger(__name__)
+
+
+class AuditInputError(Exception):
+    """A structured 422 for an audit input LeakLens refuses to guess about."""
+
+    def __init__(self, code: str, message: str, *, column: str, positions=None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.column = column
+        self.positions = list(positions) if positions is not None else None
+
+
+@app.exception_handler(AuditInputError)
+async def _audit_input_error(_request, exc: AuditInputError) -> JSONResponse:
+    error = {"code": exc.code, "message": exc.message, "column": exc.column}
+    if exc.positions is not None:
+        error["positions"] = exc.positions
+    return JSONResponse(status_code=422, content={"error": error})
+
+
+@app.exception_handler(Exception)
+async def _unexpected_error(_request, exc: Exception) -> JSONResponse:
+    _log.exception("unhandled error in the LeakLens API", exc_info=exc)
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": {
+                "code": "internal_error",
+                "message": (
+                    "The scan failed unexpectedly. Try again or run LeakLens locally."
+                ),
+            }
+        },
+    )
 
 
 class ScanReq(BaseModel):
@@ -198,7 +236,22 @@ async def audit_csv(
     graph_doc = _graph_baseline(_json_form(graph_baseline, "graph baseline"))
     try:
         data = io.BytesIO(await file.read())
-        _check_upload(file.filename or "upload", data.getvalue())
+        raw = data.getvalue()
+        _check_upload(file.filename or "upload", raw)
+        positions = duplicate_header_positions(
+            io.BytesIO(raw), file.filename or ""
+        ).get(target)
+        if positions:
+            listed = ", ".join(str(index) for index in positions)
+            raise AuditInputError(
+                "ambiguous_target",
+                f"The target column '{target}' matches {len(positions)} columns at "
+                f"positions {listed}. Rename the duplicate columns or choose a "
+                "unique target; the CLI can audit the first occurrence with "
+                "--allow-duplicate-headers.",
+                column=target,
+                positions=positions,
+            )
         df = read_dataset(data, file.filename or "", max_rows=UploadLimits.MAX_ROWS)
         test_df = None
         if test is not None:
@@ -211,12 +264,22 @@ async def audit_csv(
             )
     except DatasetLimitError as e:
         raise HTTPException(413, str(e)) from None
-    except HTTPException:
+    except (HTTPException, AuditInputError):
         raise
-    except Exception as e:  # noqa: BLE001 - re-wrap as HTTP 400 (fail closed)
-        raise HTTPException(400, f"bad input: {e}")
+    except Exception:  # noqa: BLE001 - re-wrap as HTTP 400 (fail closed)
+        raise HTTPException(
+            400,
+            "The uploaded file could not be parsed. Check the format and try again.",
+        ) from None
     if target not in df.columns:
         raise HTTPException(422, f"target '{target}' not in columns")
+    if int(df[target].notna().sum()) == 0:
+        raise AuditInputError(
+            "all_null_target",
+            f"The target column '{target}' contains no usable values. "
+            "Choose a target with labelled examples.",
+            column=target,
+        )
     fs = scan(df, target, threshold)
     missing = audit_missingness(df, target, test=test_df)
     fs += missing.findings

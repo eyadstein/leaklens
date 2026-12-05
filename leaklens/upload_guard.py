@@ -52,11 +52,18 @@ _SPACE = re.compile(r"\s+")
 class UploadRejected(ValueError):
     """A user-safe rejection raised before or during a scan."""
 
-    def __init__(self, message: str, status_code: int = 422, code: str = "bad_upload"):
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 422,
+        code: str = "bad_upload",
+        details: dict[str, Any] | None = None,
+    ):
         super().__init__(message)
         self.message = message
         self.status_code = status_code
         self.code = code
+        self.details = dict(details or {})
 
 
 @dataclass(frozen=True)
@@ -462,13 +469,22 @@ def validate_dataframe(
                 "unknown_target",
             )
         series = df[target]
+        labelled = int(series.notna().sum())
+        if labelled == 0:
+            raise UploadRejected(
+                f"The target column '{target}' contains no usable values. "
+                "Choose a target with labelled examples.",
+                422,
+                "all_null_target",
+                details={"column": target},
+            )
         if int(series.nunique(dropna=True)) < 2:
             raise UploadRejected(
                 "The target column needs at least two distinct values.",
                 422,
                 "constant_target",
             )
-        if int(series.notna().sum()) < 2:
+        if labelled < 2:
             raise UploadRejected(
                 "The target column has too few labelled rows.",
                 422,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import threading
 import time
@@ -1226,3 +1227,135 @@ def test_capabilities_advertise_intelligence_as_opt_in(client):
             "snapshot_field": "include_graph_snapshot",
         },
     }
+
+
+# --- Phase 34: consistent audit-input validation (#581) --------------------
+
+DUP_TARGET = b"a,a,y\n1,9,0\n2,8,1\n3,7,0\n4,6,1\n5,5,0\n6,4,1\n"
+DUP_TRIPLE = b"a,a,a,y\n1,2,3,0\n2,3,4,1\n3,4,5,0\n4,5,6,1\n5,6,7,0\n6,7,8,1\n"
+GENUINE_A1 = b"a,a.1,y\n1,9,0\n2,8,1\n3,7,0\n4,6,1\n5,5,0\n6,4,1\n"
+ALL_NULL = b"x,y\n1,\n2,\n3,\n4,\n5,\n6,\n"
+PARTIAL_NULL = b"x,y\n1,0\n2,\n3,1\n4,\n5,0\n6,1\n"
+
+
+def _audit(client, payload, target, name="data.csv"):
+    return client.post(
+        "/audit",
+        files=multipart(name=name, data=payload),
+        data={"target": target},
+    )
+
+
+def test_audit_duplicate_target_is_a_structured_422(client):
+    response = _audit(client, DUP_TARGET, "a")
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "ambiguous_target"
+    assert error["column"] == "a"
+    assert error["positions"] == [0, 1]
+    assert "--allow-duplicate-headers" in error["message"]
+    assert "1,9" not in response.text
+
+
+def test_audit_three_way_duplicate_target_lists_every_position(client):
+    response = _audit(client, DUP_TRIPLE, "a")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["positions"] == [0, 1, 2]
+
+
+def test_audit_duplicate_non_target_still_audits(client):
+    response = _audit(client, DUP_TARGET, "y")
+
+    assert response.status_code == 200
+    assert response.json()["trust_score"] is not None
+
+
+def test_audit_genuine_dotted_name_is_not_a_duplicate(client):
+    response = _audit(client, GENUINE_A1, "a.1")
+
+    assert response.status_code == 200
+
+
+def test_audit_all_null_target_is_422_not_500(client):
+    response = _audit(client, ALL_NULL, "y")
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "all_null_target"
+    assert error["column"] == "y"
+    assert "no usable values" in error["message"]
+
+
+def test_audit_partially_null_target_still_audits(client):
+    response = _audit(client, PARTIAL_NULL, "y")
+
+    assert response.status_code == 200
+    assert response.json()["trust_score"] is not None
+
+
+def test_audit_empty_target_is_missing_target(client):
+    response = _audit(client, DUP_TARGET, "   ")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "missing_target"
+
+
+def test_audit_malformed_csv_is_not_an_internal_error(client):
+    response = _audit(client, b"\x00\x01not a csv", "y")
+
+    assert response.status_code == 415
+    assert response.json()["error"]["code"] == "content_mismatch"
+    assert "Traceback" not in response.text
+
+
+def test_audit_unsupported_type_is_not_an_internal_error(client):
+    response = _audit(client, b"x,y\n1,0\n", "y", name="data.txt")
+
+    assert response.status_code == 415
+    assert response.json()["error"]["code"] == "unsupported_format"
+
+
+def test_audit_unexpected_failure_is_a_generic_500(monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("secret path C:\\private\\model.pkl and token abc123")
+
+    monkeypatch.setattr("leaklens.public_api.run_audit_job", boom)
+    test_client = client_for(raise_server_exceptions=False)
+    try:
+        response = _audit(test_client, csv_bytes(clean_frame()), "y")
+    finally:
+        test_client.app.state.runner.close()
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    for needle in ("secret", "private", "abc123", "Traceback"):
+        assert needle not in response.text
+
+
+def test_audit_duplicate_target_in_a_workbook_is_a_structured_422():
+    openpyxl = pytest.importorskip("openpyxl")
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    for row in [["a", "a", "y"], [1, 9, 0], [2, 8, 1], [3, 7, 0], [4, 6, 1]]:
+        sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    payload = buffer.getvalue()
+
+    test_client = client_for(settings(formats=("csv", "json", "xlsx")))
+    try:
+        response = _audit(
+            test_client,
+            payload,
+            "a",
+            name="data.xlsx",
+        )
+    finally:
+        test_client.app.state.runner.close()
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "ambiguous_target"
+    assert error["positions"] == [0, 1]

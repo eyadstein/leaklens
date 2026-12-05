@@ -1,3 +1,4 @@
+import io
 import json
 
 import numpy as np
@@ -315,3 +316,130 @@ def test_predict_roundtrip(tmp_path, monkeypatch):
     )
     assert resp.status_code == 200
     assert len(resp.json()["predictions"]) == 2
+
+
+# --- Phase 34: consistent audit-input validation (#581) --------------------
+
+DUP_TARGET = b"a,a,y\n1,9,0\n2,8,1\n3,7,0\n4,6,1\n5,5,0\n6,4,1\n"
+DUP_TRIPLE = b"a,a,a,y\n1,2,3,0\n2,3,4,1\n3,4,5,0\n4,5,6,1\n5,6,7,0\n6,7,8,1\n"
+GENUINE_A1 = b"a,a.1,y\n1,9,0\n2,8,1\n3,7,0\n4,6,1\n5,5,0\n6,4,1\n"
+ALL_NULL = b"x,y\n1,\n2,\n3,\n4,\n5,\n6,\n"
+PARTIAL_NULL = b"x,y\n1,0\n2,\n3,1\n4,\n5,0\n6,1\n"
+
+
+def _audit(payload, target):
+    return c.post(
+        "/audit",
+        files={"file": ("data.csv", payload, "text/csv")},
+        data={"target": target},
+    )
+
+
+def test_audit_duplicate_target_is_a_structured_422():
+    response = _audit(DUP_TARGET, "a")
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "ambiguous_target"
+    assert error["column"] == "a"
+    assert error["positions"] == [0, 1]
+    assert "--allow-duplicate-headers" in error["message"]
+    assert "1,9" not in response.text
+
+
+def test_audit_three_way_duplicate_target_lists_every_position():
+    response = _audit(DUP_TRIPLE, "a")
+
+    assert response.status_code == 422
+    assert response.json()["error"]["positions"] == [0, 1, 2]
+
+
+def test_audit_duplicate_non_target_still_audits():
+    response = _audit(DUP_TARGET, "y")
+
+    assert response.status_code == 200
+    assert response.json()["trust_score"] is not None
+
+
+def test_audit_genuine_dotted_name_is_not_a_duplicate():
+    response = _audit(GENUINE_A1, "a.1")
+
+    assert response.status_code == 200
+
+
+def test_audit_all_null_target_is_422_not_500():
+    response = _audit(ALL_NULL, "y")
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "all_null_target"
+    assert error["column"] == "y"
+    assert "no usable values" in error["message"]
+
+
+def test_audit_partially_null_target_still_audits():
+    response = _audit(PARTIAL_NULL, "y")
+
+    assert response.status_code == 200
+    assert response.json()["trust_score"] is not None
+
+
+def test_audit_malformed_csv_is_a_400_without_internal_details():
+    response = c.post(
+        "/audit",
+        files={"file": ("bad.csv", b"name;value;y\ncaf\xe9;2;0\n", "text/csv")},
+        data={"target": "y"},
+    )
+
+    assert response.status_code == 400
+    assert "Traceback" not in response.text
+    assert "caf" not in response.text
+
+
+def test_audit_unexpected_failure_is_a_generic_500(monkeypatch):
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("secret path C:\\private\\model.pkl and token abc123")
+
+    monkeypatch.setattr("leaklens.api.scan", boom)
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.post(
+        "/audit",
+        files={"file": ("d.csv", _csv(), "text/csv")},
+        data={"target": "y"},
+    )
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_error"
+    for needle in ("secret", "private", "abc123", "Traceback"):
+        assert needle not in response.text
+
+
+def _xlsx_bytes(rows):
+    openpyxl = pytest.importorskip("openpyxl")
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    for row in rows:
+        sheet.append(row)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def test_audit_duplicate_target_in_a_workbook_is_a_structured_422():
+    payload = _xlsx_bytes([["a", "a", "y"], [1, 9, 0], [2, 8, 1], [3, 7, 0], [4, 6, 1]])
+    response = c.post(
+        "/audit",
+        files={
+            "file": (
+                "data.xlsx",
+                payload,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        data={"target": "a"},
+    )
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "ambiguous_target"
+    assert error["positions"] == [0, 1]

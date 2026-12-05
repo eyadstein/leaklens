@@ -13,6 +13,11 @@ Changes in the `0.15.1` patch release. Release notes are in
   first occurrence deliberately; a duplicate that is not selected is announced
   and audited as separate columns. CSV, TSV, gzip CSV and XLSX headers are read
   before pandas renames them.
+- **The API returns structured 422 errors for the same inputs.** `/audit` and
+  the live scan return `ambiguous_target` (with the duplicate's 0-based
+  positions) for a duplicated target, and `all_null_target` instead of
+  `/audit`'s previous 500 for an all-null target. Valid responses keep their
+  existing schema; unexpected failures stay generic 500s.
 - **A partially-null target is reported.** A label column with some empty rows
   still audits, but the run now says how many rows were empty instead of
   leaving it implicit.
