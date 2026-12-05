@@ -129,6 +129,19 @@ def test_health_and_index_identify_a_live_service(client):
     assert index.json()["capabilities"] == "/capabilities"
 
 
+def test_the_opentelemetry_boundary_still_imports_and_serves(client):
+    # The [api] extra caps opentelemetry-api below 1.47 because fastapi 0.165.x
+    # imports the deprecated opentelemetry._logs module. Exercise that import
+    # and the real endpoints, not just the resolved version string.
+    from opentelemetry._logs import get_logger
+
+    assert get_logger("leaklens.compat") is not None
+    assert client.get("/").status_code == 200
+    assert client.get("/health").status_code == 200
+    response = client.post("/audit", files=multipart(), data={"target": "y"})
+    assert response.status_code == 200
+
+
 def test_capabilities_describe_real_limits_and_formats(client):
     response = client.get("/capabilities")
     assert response.status_code == 200

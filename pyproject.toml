@@ -54,15 +54,16 @@ Discussions = "https://github.com/eyadstein/leaklens/discussions"
 Security = "https://github.com/eyadstein/leaklens/blob/main/SECURITY.md"
 
 [project.optional-dependencies]
-# fastapi 0.165.x still calls opentelemetry._logs.get_logger(name, version, ...),
-# which opentelemetry-api 1.46.0 removed. Cap it until fastapi adapts.
+# fastapi 0.165.x still imports opentelemetry._logs (deprecated in 1.46.0),
+# but 1.45.3 and 1.46.1 both import, start and serve /, /health and /audit.
+# Cap below 1.47 until 1.47 is verified. See Phase 32.
 arena = ["mlflow>=2.9"]
 parquet = ["pyarrow>=14"]
 feather = ["pyarrow>=14"]
 excel = ["openpyxl>=3.1"]
 images = ["pillow>=9.1"]
-app = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "streamlit>=1.30", "opentelemetry-api<1.46"]
-api = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "opentelemetry-api<1.46"]
+app = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "streamlit>=1.30", "opentelemetry-api<1.47"]
+api = ["fastapi>=0.110", "uvicorn>=0.27", "python-multipart>=0.0.9", "opentelemetry-api<1.47"]
 sql = ["sqlglot>=25"]
 yaml = ["PyYAML>=6"]
 taintwatch = ["taintwatch>=0.1.0,<0.2"]
@@ -75,7 +76,7 @@ dev = [
     "uvicorn>=0.27",
     "httpx>=0.26",
     "python-multipart>=0.0.9",
-    "opentelemetry-api<1.46",
+    "opentelemetry-api<1.47",
     "pyarrow>=14",
     "openpyxl>=3.1",
     "pillow>=9.1",
