@@ -21,8 +21,8 @@ Changes in the `0.15.1` patch release. Release notes are in
   ambiguous name exits `2` and lists the available sheets. The first sheet
   remains the default, and ignored sheets are still named.
 - **The OpenTelemetry cap is `<1.47`.** The `[api]`/`[app]` extras accept
-  `opentelemetry-api` 1.45 and 1.46; 1.47 changed a FastAPI dependency and is
-  excluded until the adapter catches up.
+  `opentelemetry-api` 1.45 and 1.46; FastAPI's OpenTelemetry import is verified
+  against 1.45.3 and 1.46.1, and 1.47 stays excluded until it is verified.
 - **The feedback guide is linked from every page footer.** The static site
   points at `docs/FEEDBACK.md` from all pages, including the demo.
 - **The demo sidebar uses a level-2 heading.** A skipped heading level in the
