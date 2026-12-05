@@ -903,7 +903,7 @@ function watchDataset() {
     $("ds-notice").textContent = (failure.message || "the audit failed") +
       (failure.code ? " (" + failure.code + ")" : "");
     renderDatasetError({message: failure.message || "the audit failed",
-      code: failure.code || "audit_failed"});
+      code: failure.code || "audit_failed", details: failure.details});
   });
   source.addEventListener("done", async (event) => {
     if (finished || id !== ds.id) return;
@@ -1090,7 +1090,16 @@ function renderDatasetError(error) {
   $("ds-policy-notes").textContent = "";
   $("ds-ai-summary").textContent = "";
   $("ds-links").replaceChildren();
-  $("ds-error").textContent = error.message + " [" + error.code + "]";
+  // Structured details come from the same payload the HTTP API returns, so a
+  // duplicate header can be pointed at by name and position, not just prose.
+  const details = error.details || {};
+  const parts = [];
+  if (details.column) parts.push("column " + JSON.stringify(details.column));
+  if (Array.isArray(details.positions) && details.positions.length) {
+    parts.push("positions " + details.positions.join(", "));
+  }
+  $("ds-error").textContent = error.message + " [" + error.code + "]" +
+    (parts.length ? " - " + parts.join("; ") : "");
   $("ds-status").replaceChildren(el("option", {value: "", text: "all"}));
   datasetClusters({findings: [], intelligence: {clusters: []}});
   datasetRecommendations({intelligence: {recommendations: []}});

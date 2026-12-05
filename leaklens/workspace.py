@@ -1719,6 +1719,10 @@ class WorkspaceScanManager:
                         "code": exc.code,
                         "message": exc.message,
                     }
+                    if exc.details:
+                        # Same structure as the public API's error body, so a
+                        # client can show the duplicate column and its positions.
+                        session.error["details"] = dict(exc.details)
                 session.completed_at = time.time()
             return
         except Exception as exc:  # noqa: BLE001 - report, never crash the server

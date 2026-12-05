@@ -298,8 +298,12 @@ reachable; they are lost when the server restarts.
   instead: 1 GiB per file, 2 GiB combined, 25 M rows, 500 columns, 512 MiB of
   sort/merge memory and 4 GiB of temp disk by default.
 - A file that fails to read is reported per file; the rest of the scan continues.
-  A failed audit keeps its engine error (`code` + message) and surfaces it on
-  the status endpoint, the results endpoint and in the UI.
+  A failed audit keeps its engine error and surfaces it on the status endpoint,
+  the results endpoint and in the UI. The payload is `status`, `code`,
+  `message` and - when the refusal carries structured detail - `details`, for
+  example the duplicate-header `column` and its 0-based `positions`. Nothing
+  else from the exception is serialised: no stack trace, no local path, no
+  dataset values.
 
 ## Differences from the other surfaces
 
