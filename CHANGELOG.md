@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 - 2026-12-05
+
+Changes in the `0.15.0` release. The package is published on PyPI; release notes
+are in [docs/releases/0.15.0.md](docs/releases/0.15.0.md).
 
 - **The backend runs without Docker.** `python -m leaklens.public_api` starts
   the hardened live-scan app and `python -m leaklens.api` the developer app —
@@ -79,6 +82,11 @@
   the test target column was empty, because an empty label compared unequal to
   every real one. An unlabelled row is now left out of the conflict count, so
   the overlap is still reported but the false `high` finding is gone.
+- **The release workflow checks the citation date.** `CITATION.cff` carries a
+  `date-released` field, and nothing compared it with the tag. The workflow now
+  passes the tagged commit's date to `scripts/validate_release.py`, which fails
+  with a named error when the citation date, the changelog heading and the tag
+  disagree, instead of publishing mismatched metadata.
 
 ## 0.14.0
 

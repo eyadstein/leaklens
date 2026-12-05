@@ -118,7 +118,7 @@ def test_cli_versions_mode_fails_loudly(tmp_path, capsys):
 def test_repository_citation_date_is_valid():
     from scripts.validate_release import citation_date
 
-    assert citation_date(ROOT / "CITATION.cff") == "2026-11-20"
+    assert citation_date(ROOT / "CITATION.cff") == "2026-12-05"
 
 
 def test_missing_citation_date_is_required(tmp_path):

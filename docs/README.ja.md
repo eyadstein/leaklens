@@ -452,7 +452,7 @@ pre-commit フック:
 ```yaml
 repos:
   - repo: https://github.com/eyadstein/leaklens
-    rev: v0.14.0
+    rev: v0.15.0
     hooks:
       - id: leaklens
 ```

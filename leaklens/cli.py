@@ -225,10 +225,10 @@ STARTER_CONFIG = """# LeakLens settings for this project.
 # progress = false          # --progress: print streaming progress to stderr
 """
 
-# Latest published GitHub tag. Bump only after that release exists, not on a
-# version bump in pyproject.toml, so generated configs never point at a tag
+# Latest published GitHub tag. Bump only in a release commit: the tag is pushed
+# before the package is published, so generated configs never point at a tag
 # that cannot be fetched.
-PRE_COMMIT_REV = "v0.14.0"
+PRE_COMMIT_REV = "v0.15.0"
 
 PRE_COMMIT_SNIPPET = f"""repos:
   - repo: https://github.com/eyadstein/leaklens

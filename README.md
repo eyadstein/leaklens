@@ -341,7 +341,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: eyadstein/leaklens@v0.14.0
+      - uses: eyadstein/leaklens@v0.15.0
         with:
           path: .
 ```
@@ -349,23 +349,23 @@ jobs:
 The step fails when the scan exits `1`: a high-severity finding, or a trust score below `fail-under` when that input is set. Diagnostic findings never fail the step. The `fail-under` input was added after `v0.13.0`, so a workflow that sets it must pin `v0.14.0` or newer:
 
 ```yaml
-      - uses: eyadstein/leaklens@v0.14.0
+      - uses: eyadstein/leaklens@v0.15.0
         with:
           path: .
           fail-under: 80
 ```
 
-`baseline` and `fail-on-new` are unreleased, so a workflow that sets them must use `@main` until the next tag. Record the baseline once from a reviewed run (`leaklens --scan . --write-baseline --baseline leaklens-baseline.json`), commit it, and let CI fail only on findings that appear after it. `--write-baseline` still applies the normal gate, so it exits `1` when it records a high-severity finding — the file is written, and that exit is expected. A baseline labels findings; it does not suppress an active high-severity finding — use a documented [suppression](docs/BASELINES.md#suppressions) for an accepted one.
+`baseline` and `fail-on-new` are released in `0.15.0`, so a workflow that sets them must pin `v0.15.0` or newer. Record the baseline once from a reviewed run (`leaklens --scan . --write-baseline --baseline leaklens-baseline.json`), commit it, and let CI fail only on findings that appear after it. `--write-baseline` still applies the normal gate, so it exits `1` when it records a high-severity finding — the file is written, and that exit is expected. A baseline labels findings; it does not suppress an active high-severity finding — use a documented [suppression](docs/BASELINES.md#suppressions) for an accepted one.
 
 ```yaml
-      - uses: eyadstein/leaklens@main
+      - uses: eyadstein/leaklens@v0.15.0
         with:
           path: .
           baseline: leaklens-baseline.json
           fail-on-new: true
 ```
 
-`sarif` writes the same SARIF 2.1.0 report as `--sarif` and leaves the exit contract unchanged, so a code-scanning upload can run after the step. It is unreleased too, so pin `@main` until the next tag. The uploading job needs `security-events: write`; fork pull requests receive a read-only token, so this example uploads on `push` only:
+`sarif` writes the same SARIF 2.1.0 report as `--sarif` and leaves the exit contract unchanged, so a code-scanning upload can run after the step. It is released in `0.15.0` too, so pin `v0.15.0` or newer. The uploading job needs `security-events: write`; fork pull requests receive a read-only token, so this example uploads on `push` only:
 
 ```yaml
 name: leakage
@@ -378,7 +378,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: eyadstein/leaklens@main
+      - uses: eyadstein/leaklens@v0.15.0
         with:
           path: .
           sarif: leaklens.sarif
@@ -550,7 +550,7 @@ Pre-commit hook:
 ```yaml
 repos:
   - repo: https://github.com/eyadstein/leaklens
-    rev: v0.14.0
+    rev: v0.15.0
     hooks:
       - id: leaklens
 ```
@@ -559,9 +559,8 @@ repos:
 
 ## Documentation and roadmap
 
-The latest published release is **0.14.0**. Release history, and the changes
-prepared for the next version, live in [CHANGELOG.md](CHANGELOG.md), not in
-this file.
+The latest published release is **0.15.0**. Release history, and the changes
+in each release, live in [CHANGELOG.md](CHANGELOG.md), not in this file.
 
 Implemented: dataset, split and code detectors; missingness; model arena; API and workspace; HTML, SARIF, JSON and badge reports; baselines and suppressions; the evidence graph and investigation plans; group leakage; image clustering and declared-split audits; and the opt-in SQL, text, deep-learning, drift, pipeline and AI engines.
 
