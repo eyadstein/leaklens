@@ -98,7 +98,7 @@
         <section id="install" data-doc-section>
           <h2>Install</h2>
           <p>The PyPI package is <code>leaklens-ml</code>; the installed command is <code>leaklens</code>. Python 3.10 or newer is required, and the base install needs no account, key, or network access.</p>
-          <div class="docs-callout"><strong>Release boundary:</strong> 0.15.0 is the published PyPI package. This documentation and the demo are built from the current <code>main</code> tree and its committed fixtures; run <code>leaklens --version</code> before relying on a flag that postdates your install.</div>
+          <div class="docs-callout"><strong>Release boundary:</strong> 0.15.1 is the published PyPI package. This documentation and the demo are built from the current <code>main</code> tree and its committed fixtures; run <code>leaklens --version</code> before relying on a flag that postdates your install.</div>
           <div class="docs-code">
             <div class="docs-code-bar"><span>shell</span><button class="copy-button" type="button" data-copy="python -m pip install --upgrade leaklens-ml&#10;leaklens --version&#10;leaklens doctor">Copy</button></div>
             <pre><code>python -m pip install --upgrade leaklens-ml
@@ -344,10 +344,10 @@ leaklens --scan . --sarif leaklens.sarif</code></pre>
 - run: leaklens train.csv --target label --fail-under 80</code></pre>
           </div>
           <div class="docs-code">
-            <div class="docs-code-bar"><span>.pre-commit-config.yaml</span><button class="copy-button" type="button" data-copy="repos:&#10;  - repo: https://github.com/eyadstein/leaklens&#10;    rev: v0.15.0&#10;    hooks:&#10;      - id: leaklens">Copy</button></div>
+            <div class="docs-code-bar"><span>.pre-commit-config.yaml</span><button class="copy-button" type="button" data-copy="repos:&#10;  - repo: https://github.com/eyadstein/leaklens&#10;    rev: v0.15.1&#10;    hooks:&#10;      - id: leaklens">Copy</button></div>
             <pre><code>repos:
   - repo: https://github.com/eyadstein/leaklens
-    rev: v0.15.0
+    rev: v0.15.1
     hooks:
       - id: leaklens</code></pre>
           </div>
