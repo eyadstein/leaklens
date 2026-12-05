@@ -107,6 +107,18 @@ def test_a_monitoring_report_that_cannot_be_read_is_announced(
     assert "missing" in err
 
 
+def test_a_non_utf8_csv_names_the_fix_not_just_the_codec(tmp_path, capsys):
+    path = tmp_path / "latin.csv"
+    path.write_bytes("name;value;y\ncafé;2;0\n".encode("latin-1"))
+
+    assert main([str(path), "--target", "y"]) == 2
+
+    err = capsys.readouterr().err
+    assert "not valid UTF-8" in err
+    assert "CSV UTF-8" in err
+    assert "Traceback" not in err
+
+
 def test_images_rejects_a_missing_folder_instead_of_reporting_clean(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["images", "no_such_train", "no_such_test"])

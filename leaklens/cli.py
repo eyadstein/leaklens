@@ -123,6 +123,17 @@ def _read_dataset(path):
     return read_dataset(path)
 
 
+def _read_error(path, exc):
+    """One message for every read failure, with a fix for a non-UTF-8 file."""
+    hint = ""
+    if isinstance(exc, UnicodeDecodeError):
+        hint = (
+            "; the file is not valid UTF-8 - re-save it as UTF-8"
+            " (Excel: 'CSV UTF-8') and retry"
+        )
+    return f"leaklens: cannot read dataset {path}: {exc}{hint}"
+
+
 def _graph_completeness_reasons(scan_targets, findings, graph, *, sql=False):
     """Collect only conditions a real scan path reports as partial."""
     suffixes = {".py", ".ipynb"}
@@ -1541,7 +1552,7 @@ def main(argv=None) -> int:
         except (OSError, ValueError) as exc:
             # A wrong path or an unreadable file used to reach pandas as a
             # traceback and exit 1, which a CI gate reads as "leakage found".
-            print(f"leaklens: cannot read dataset {a.train}: {exc}", file=sys.stderr)
+            print(_read_error(a.train, exc), file=sys.stderr)
             return 2
         # A typo used to reach a detector as a KeyError traceback and exit 1,
         # which reads as "leakage found". Name the column and exit 2 instead.
@@ -1567,10 +1578,7 @@ def main(argv=None) -> int:
             except ImportError as e:
                 p.error(str(e))
             except (OSError, ValueError) as exc:
-                print(
-                    f"leaklens: cannot read dataset {test_path}: {exc}",
-                    file=sys.stderr,
-                )
+                print(_read_error(test_path, exc), file=sys.stderr)
                 return 2
             if time_col and time_col not in te.columns:
                 print(
