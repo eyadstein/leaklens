@@ -218,10 +218,10 @@ def test_release_boundary_is_stated():
     index = (DOCS / "index.html").read_text(encoding="utf-8")
     docs = (DOCS / "docs.html").read_text(encoding="utf-8")
     demo = (DOCS / "demo.html").read_text(encoding="utf-8")
-    assert "ahead of 0.14.0" in index
-    assert "ahead of 0.14.0" in docs
-    assert "not a replay of the 0.14.0 package" in demo
-    assert "0.14.0" in demo
+    assert "published PyPI package is 0.15.0" in index
+    assert "0.15.0 is the published PyPI package" in docs
+    assert "not a replay of the 0.15.0 package" in demo
+    assert "0.15.0" in demo
 
 
 def test_pages_have_landmarks_and_no_duplicate_ids():

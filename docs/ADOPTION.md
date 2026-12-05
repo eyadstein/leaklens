@@ -21,7 +21,7 @@ contributors, and a seeded backlog is not demand.
 | Open issues | 441 | A deliberately seeded backlog, not requests. | Demand, or a healthy triage state. |
 | Closed issues | 163 | The backlog is being worked. | That outside users filed them. |
 | `good first issue` / `help wanted` / `enhancement` / `bug` | 125 / 365 / 380 / 7 | Contribution paths exist at scale. | That they are all actionable today. |
-| PyPI releases | 13 (`0.4.0` → `0.14.0`) | Fast iteration; `0.14.0` uploaded 2026-11-20. | Stability. |
+| PyPI releases | 14 (`0.4.0` → `0.15.0`) | Fast iteration; `0.15.0` uploaded 2026-12-05. | Stability. |
 | PyPI downloads, last day / week / month | 11 / 141 / 610 | Some automated installs plus a few humans. | 610 unique users. |
 | GitHub views, last 14 days | 459 / 19 unique | Near-zero organic discovery. | A funnel. |
 | GitHub clones, last 14 days | 1,755 / 234 unique | CI and bots clone far more than people. | 234 interested developers. |
@@ -91,8 +91,8 @@ Gaps that a new user meets before they meet the product, re-checked on
   (`data-leakage`, `machine-learning`, `mlops`, `static-analysis`).
 - PyPI metadata carried only a Python-3 classifier and no changelog/source URL
   until this phase; the patch adds `Development Status :: 4 - Beta`, explicit
-  3.10–3.12 classifiers, and `Changelog`/`Source` project URLs (visible on the
-  next release, not retroactively on `0.14.0`).
+  3.10-3.12 classifiers, and `Changelog`/`Source` project URLs. They are visible
+  on `0.15.0` and later; `0.14.0` predates them.
 - The README leads with the problem ("find data leakage before it inflates your
   metrics") rather than a feature list, and ships Arabic and Japanese
   translations.

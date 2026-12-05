@@ -542,9 +542,7 @@ def build() -> dict:
             "prerecorded": True,
             "sourceNote": (
                 "Fixtures are regenerated from the source tree that builds this "
-                "site. Version 0.14.0 is the published PyPI release; the "
-                "structured evidence records shown on data and split findings "
-                "were added on main after that release."
+                "site. Version 0.15.0 is the published PyPI release."
             ),
             "note": (
                 "Every finding on the demo page is real output from the Python "
