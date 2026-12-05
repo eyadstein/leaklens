@@ -545,6 +545,8 @@ python -m leaklens.bench_data
 
 Add a test for every new detector or fix, and keep a new detector in `leaklens/leakage.py` (data) or `leaklens/scanner.py` (code). See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Issues labeled **good first issue** are the easiest way in, and the [contributors graph](https://github.com/eyadstein/leaklens/graphs/contributors) records everyone who has contributed.
 
+Used LeakLens and want to report what it got wrong (or missed)? [docs/FEEDBACK.md](docs/FEEDBACK.md) explains what makes a report reproducible and how to send it.
+
 Pre-commit hook:
 
 ```yaml
