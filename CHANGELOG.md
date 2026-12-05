@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **A repeated publish is a no-op, not a failure.** Creating a GitHub release
+  after a manual tag publish used to rebuild the same version and fail on the
+  immutable PyPI upload. The release workflow now classifies the index first:
+  an absent version publishes, identical package content is reported as already
+  published and skipped, and different content fails loudly. Identity is
+  compared member by member and downloaded files are checked against the
+  published SHA-256 digest.
+- **The wheel/sdist check no longer rejects a Windows checkout.** Text members
+  are compared with CRLF folded to LF; binary members stay byte-exact, and a
+  modified text file still fails.
+- **A dataset audit keeps the structured refusal.** The workspace background
+  error now carries the same `details` as the HTTP API, so a duplicated target
+  header shows the column and its 0-based positions instead of only in the
+  prose message.
+
 ## 0.15.1 - 2026-12-05
 
 Changes in the `0.15.1` patch release. Release notes are in
