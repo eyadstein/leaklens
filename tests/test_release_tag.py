@@ -12,6 +12,7 @@ import pytest
 
 from scripts.validate_release import (
     expected_members,
+    logical_bytes,
     main,
     package_version,
     sdist_version,
@@ -486,6 +487,63 @@ def test_sdist_content_must_match_the_source_tree(tmp_path, capsys):
     assert "does not match the source tree" in capsys.readouterr().err
 
 
+def test_a_crlf_working_tree_matches_an_lf_wheel(tmp_path):
+    """A Windows checkout is the same logical source as the LF archive."""
+    root = _source_tree(tmp_path / "src")
+    (root / "leaklens" / "leakage.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    wheel = tmp_path / "leaklens_ml-0.13.0-py3-none-any.whl"
+    _write_wheel(wheel, _complete_wheel(root), root=root, metadata=_metadata())
+    (root / "leaklens" / "leakage.py").write_bytes(b"x = 1\r\ny = 2\r\n")
+
+    assert main(["--wheel", str(wheel), "--source-root", str(root)]) == 0
+
+
+def test_a_crlf_working_tree_matches_an_lf_sdist(tmp_path):
+    root = _source_tree(tmp_path / "src")
+    (root / "leaklens" / "leakage.py").write_text("x = 1\ny = 2\n", encoding="utf-8")
+    sdist = tmp_path / "leaklens_ml-0.13.0.tar.gz"
+    _write_sdist(sdist, _sdist_names(root), root=root)
+    (root / "leaklens" / "leakage.py").write_bytes(b"x = 1\r\ny = 2\r\n")
+
+    assert main(["--sdist", str(sdist), "--source-root", str(root)]) == 0
+
+
+def test_a_modified_text_member_still_fails_after_normalisation(tmp_path, capsys):
+    root = _source_tree(tmp_path / "src")
+    (root / "leaklens" / "leakage.py").write_text("x = 1\n", encoding="utf-8")
+    wheel = tmp_path / "leaklens_ml-0.13.0-py3-none-any.whl"
+    _write_wheel(wheel, _complete_wheel(root), root=root, metadata=_metadata())
+    (root / "leaklens" / "leakage.py").write_bytes(b"x = 2\r\n")
+
+    assert main(["--wheel", str(wheel), "--source-root", str(root)]) == 1
+    assert "does not match the source tree" in capsys.readouterr().err
+
+
+def test_binary_members_are_never_line_ending_normalised(tmp_path, capsys):
+    root = _source_tree(tmp_path / "src")
+    (root / "leaklens" / "data").mkdir()
+    blob = root / "leaklens" / "data" / "logo.bin"
+    blob.write_bytes(b"\x00a\r\nb")
+    (root / "MANIFEST.in").write_text(
+        "recursive-include leaklens/prompts *.txt\ninclude leaklens/data/*.bin\n",
+        encoding="utf-8",
+    )
+    wheel = tmp_path / "leaklens_ml-0.13.0-py3-none-any.whl"
+    _write_wheel(wheel, _complete_wheel(root), root=root, metadata=_metadata())
+    # Same bytes minus one CR: only a text member may ignore that difference.
+    blob.write_bytes(b"\x00a\nb")
+
+    assert main(["--wheel", str(wheel), "--source-root", str(root)]) == 1
+    assert "logo.bin" in capsys.readouterr().err
+
+
+def test_logical_bytes_folds_only_recognised_text_members():
+    assert logical_bytes("leaklens/x.py", b"a\r\nb") == b"a\nb"
+    assert logical_bytes("LICENSE", b"a\r\nb") == b"a\nb"
+    assert logical_bytes("leaklens/logo.bin", b"a\r\nb") == b"a\r\nb"
+    assert logical_bytes("leaklens/x.py", b"a\rb") == b"a\rb"
+
+
 def test_metadata_body_lines_do_not_override_header_fields():
     validate_metadata(_metadata() + "\nName: other\nVersion: 9.9.9\n", "0.13.0")
 
@@ -585,6 +643,23 @@ def test_release_workflow_is_environment_gated_and_publishes_last():
     publish = text.index("pypa/gh-action-pypi-publish")
     assert publish > text.index("validate_release.py --sdist")
     assert publish > text.index("generate_sbom.py")
+
+
+def test_release_workflow_skips_an_already_published_version():
+    """A release created after a manual publish must not upload twice."""
+    text = _text("release.yml")
+    check = text.index("check_published_release.py")
+    publish = text.index("pypa/gh-action-pypi-publish")
+    assert check < publish
+    assert "id: pypi" in text
+    assert "--github-output" in text
+    # Publishing is gated on the classification, and never overwrites: PyPI's
+    # own immutability stays the last line of defence.
+    assert "if: steps.pypi.outputs.state == 'absent'" in text
+    assert "if: steps.pypi.outputs.state == 'identical'" in text
+    assert "skip-existing" not in text
+    # The hashes of the built artifacts are recorded before anything is sent.
+    assert text.index("sha256sum dist/*.whl") < publish
 
 
 def test_release_workflow_proves_the_tag_exists_before_using_it():

@@ -1,4 +1,8 @@
 name: Release
+# Authoritative publication path: publishing a GitHub release. `workflow_dispatch`
+# exists only to retry a failed publish from main. Both paths validate the tag,
+# commit and artifacts, and both stop at the index check below, so one version
+# is never uploaded twice.
 on:
   release:
     types: [published]
@@ -97,6 +101,10 @@ jobs:
           python scripts/validate_release.py --versions --release-date "$release_date"
       - run: pip install build
       - run: python -m build
+      - name: Record artifact SHA-256
+        run: |
+          set -euo pipefail
+          sha256sum dist/*.whl dist/*.tar.gz | tee "$RUNNER_TEMP/artifact-sha256.txt"
       - name: Verify dist contains only the wheel and sdist
         run: |
           set -euo pipefail
@@ -149,6 +157,26 @@ jobs:
         with:
           name: sbom
           path: sbom/sbom.json
+      # A GitHub release created after a manual tag publish triggers this same
+      # workflow again. Classify the index state instead of racing the upload:
+      # identical content is already published (skip), a conflict fails loudly.
+      - name: Check the index for an existing version
+        id: pypi
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python scripts/check_published_release.py \
+            --version "${TAG#v}" \
+            --wheel dist/*.whl \
+            --sdist dist/*.tar.gz \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Report the already-published version
+        if: steps.pypi.outputs.state == 'identical'
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: echo "::notice::$TAG is already on PyPI with identical package content; nothing to upload."
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        if: steps.pypi.outputs.state == 'absent'
         with:
           packages-dir: dist/
