@@ -2076,6 +2076,7 @@ pre code {
   background: var(--ink-2);
 }
 
+.demo-side-panel h2,
 .demo-side-panel h3 {
   display: flex;
   align-items: center;
