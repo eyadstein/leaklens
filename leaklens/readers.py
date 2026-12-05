@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import csv
 import functools
 import gzip
 import importlib.util
 import io
 import os
-import warnings
 import zipfile
 
 import pandas as pd
@@ -15,20 +15,45 @@ class DatasetLimitError(ValueError):
     """Raised when an uploaded dataset exceeds row or decompressed-size limits."""
 
 
-def _read_excel(source, **kwargs):
-    """Read the first sheet and name the sheets that were ignored."""
+class SheetSelectionError(ValueError):
+    """Raised when ``--sheet`` names no sheet, or more than one case-insensitively."""
+
+
+def _match_sheet(sheet_names, requested):
+    """Resolve a sheet name exactly, then case-insensitively if unambiguous."""
+    if requested in sheet_names:
+        return requested
+    folded = [name for name in sheet_names if name.casefold() == requested.casefold()]
+    if len(folded) == 1:
+        return folded[0]
+    available = ", ".join(repr(name) for name in sheet_names)
+    if not folded:
+        raise SheetSelectionError(
+            f"sheet {requested!r} not found; available sheets: {available}"
+        )
+    raise SheetSelectionError(
+        f"sheet {requested!r} is ambiguous; sheets differ only by case: "
+        f"{', '.join(repr(name) for name in folded)}"
+    )
+
+
+def _read_excel(source, sheet=None, **kwargs):
+    """Read the requested sheet (default: the first) and record what was skipped."""
     with pd.ExcelFile(source) as workbook:
         sheets = list(workbook.sheet_names)
-    if len(sheets) > 1:
-        warnings.warn(
-            f"workbook has {len(sheets)} sheets; auditing {sheets[0]!r} only "
-            f"(ignored: {', '.join(sheets[1:])})",
-            UserWarning,
-            stacklevel=2,
-        )
+    if not sheets:
+        raise ValueError("workbook has no sheets")
+    chosen = _match_sheet(sheets, sheet) if sheet is not None else sheets[0]
     if hasattr(source, "seek"):
         source.seek(0)
-    return pd.read_excel(source, sheet_name=sheets[0], **kwargs)
+    frame = pd.read_excel(source, sheet_name=chosen, **kwargs)
+    ignored = [name for name in sheets if name != chosen]
+    if ignored:
+        # The CLI turns this into one clean note; a warning from deep inside a
+        # reader is noisy and the API has no stderr to show it on.
+        frame.attrs["sheet"] = chosen
+        frame.attrs["ignored_sheets"] = ignored
+    return frame
 
 
 # suffix -> (pandas reader, module needed for that format, extra that provides it)
@@ -65,6 +90,91 @@ def _suffix(source, name) -> str:
         if inner_dot > slash:
             return text[inner_dot:dot].lower() + ext
     return ext
+
+
+def _header_line(source, name=None):
+    """First line of a text dataset, un-gzipping one layer when present."""
+    ext = _suffix(source, name)
+    try:
+        if isinstance(source, (str, os.PathLike)):
+            path = os.fspath(source)
+            if ext.endswith(".gz"):
+                with gzip.open(path, "rb") as fh:
+                    return fh.readline()
+            with open(path, "rb") as fh:
+                return fh.readline()
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            data = bytes(source)
+        elif hasattr(source, "getvalue"):
+            data = bytes(source.getvalue())
+        else:
+            return None
+        if data[:2] == b"\x1f\x8b":
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+                return gz.readline()
+        return data.partition(b"\n")[0]
+    except (OSError, EOFError):
+        return None
+
+
+def _excel_header(source, sheet=None):
+    """Header cells of the selected sheet, or None when it cannot be read."""
+    try:
+        import openpyxl
+    except ImportError:
+        return None
+    try:
+        if hasattr(source, "seek"):
+            source.seek(0)
+        workbook = openpyxl.load_workbook(source, read_only=True, data_only=True)
+        try:
+            names = list(workbook.sheetnames)
+            if not names:
+                return None
+            chosen = _match_sheet(names, sheet) if sheet is not None else names[0]
+            row = next(workbook[chosen].iter_rows(max_row=1, values_only=True), None)
+        finally:
+            workbook.close()
+    except Exception:  # noqa: BLE001 - the real reader reports the parse error
+        return None
+    if row is None:
+        return None
+    return ["" if cell is None else str(cell) for cell in row]
+
+
+def duplicate_header_positions(source, name=None, sheet=None):
+    """Original labels that occur more than once, with their 0-based positions.
+
+    pandas silently renames a repeated CSV/TSV/XLSX header (``a`` becomes
+    ``a.1``), so the parsed frame cannot distinguish a duplicate from a genuine
+    column named ``a.1``.  Reading the raw header is the only reliable check.
+    Formats with inherently unique keys, and undecodable headers, return ``{}``.
+    """
+    ext = _suffix(source, name)
+    inner = ext.removesuffix(".gz")
+    labels = None
+    if inner in {".csv", ".tsv"}:
+        line = _header_line(source, name)
+        if line is None:
+            return {}
+        try:
+            text = line.decode("utf-8-sig").rstrip("\r\n")
+        except UnicodeDecodeError:
+            return {}
+        try:
+            labels = next(
+                csv.reader([text], delimiter="\t" if inner == ".tsv" else ",")
+            )
+        except (csv.Error, StopIteration):
+            return {}
+    elif inner == ".xlsx":
+        labels = _excel_header(source, sheet)
+    if not labels:
+        return {}
+    positions = {}
+    for index, label in enumerate(labels):
+        positions.setdefault(label, []).append(index)
+    return {label: seen for label, seen in positions.items() if len(seen) > 1}
 
 
 def _iter_file(source):
@@ -191,12 +301,13 @@ def _check_gzip_container(data: bytes, name: str) -> None:
         return
 
 
-def read_dataset(source, name=None, max_rows=None):
+def read_dataset(source, name=None, max_rows=None, sheet=None):
     """Read a dataset from a path or an in-memory buffer, dispatching on suffix.
 
     An unknown or missing suffix falls back to CSV, which is what the CLI has
     always done for extensionless input. Optional formats raise ImportError
     naming the extra that provides them instead of a bare pandas error.
+    ``sheet`` selects an Excel worksheet by name (default: the first sheet).
 
     Compressed containers (ZIP/gzip, which covers xlsx) are validated
     before pandas reads them on every call path, whether or not
@@ -212,6 +323,9 @@ def read_dataset(source, name=None, max_rows=None):
         raise ImportError(
             f'{ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
         )
+    if sheet is not None and inner != ".xlsx":
+        raise SheetSelectionError("--sheet only applies to .xlsx input")
+    read_kwargs = {"sheet": sheet} if inner == ".xlsx" and sheet is not None else {}
     display_name = name or (
         os.fspath(source)
         if isinstance(source, (str, os.PathLike))
@@ -229,17 +343,17 @@ def read_dataset(source, name=None, max_rows=None):
             raise DatasetLimitError(f"too many rows (> {max_rows:,}): {display_name}")
         return df
     if max_rows is None:
-        return reader(source)
+        return reader(source, **read_kwargs)
     effective = inner if inner in _FORMATS else ".csv"
     if effective == ".csv":
-        df = reader(source, nrows=max_rows + 1)
+        df = reader(source, nrows=max_rows + 1, **read_kwargs)
     elif effective == ".json":
         # pd.read_json supports nrows= only with lines=True, which would
         # reject the default record-oriented JSON the API supports. Read
         # fully and check length after; the 8 MiB upload cap bounds this.
-        df = reader(source)
+        df = reader(source, **read_kwargs)
     else:
-        df = reader(source)
+        df = reader(source, **read_kwargs)
     if len(df) > max_rows:
         raise DatasetLimitError(f"too many rows (> {max_rows:,}): {name or 'upload'}")
     return df

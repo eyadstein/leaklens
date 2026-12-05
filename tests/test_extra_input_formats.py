@@ -4,7 +4,11 @@ from fastapi.testclient import TestClient
 
 from leaklens.api import app
 from leaklens.cli import main
-from leaklens.readers import read_dataset
+from leaklens.readers import (
+    SheetSelectionError,
+    duplicate_header_positions,
+    read_dataset,
+)
 
 
 def test_json_input_supported(tmp_path, capsys):
@@ -131,7 +135,7 @@ def test_gzipped_csv_still_reads(tmp_path):
     assert read_dataset(path).equals(expected)
 
 
-def test_multi_sheet_workbook_names_the_sheet_it_reads(tmp_path, recwarn):
+def test_multi_sheet_workbook_records_the_sheet_it_reads(tmp_path):
     pytest.importorskip("openpyxl")
     path = tmp_path / "book.xlsx"
     with pd.ExcelWriter(path) as writer:
@@ -146,18 +150,82 @@ def test_multi_sheet_workbook_names_the_sheet_it_reads(tmp_path, recwarn):
 
     assert list(df.columns) == ["x", "y"]
     assert len(df) == 2
-    messages = [str(item.message) for item in recwarn.list]
-    assert any("train" in message and "extra" in message for message in messages)
+    assert df.attrs["sheet"] == "train"
+    assert df.attrs["ignored_sheets"] == ["extra"]
 
 
-def test_single_sheet_workbook_does_not_warn(tmp_path, recwarn):
+def test_single_sheet_workbook_records_no_ignored_sheets(tmp_path):
     pytest.importorskip("openpyxl")
     path = tmp_path / "book.xlsx"
     pd.DataFrame({"x": [1, 2], "y": [0, 1]}).to_excel(path, index=False)
 
-    read_dataset(path)
+    df = read_dataset(path)
 
-    assert not [item for item in recwarn.list if "sheets" in str(item.message)]
+    assert "ignored_sheets" not in df.attrs
+
+
+def test_sheet_selects_by_name_case_insensitively(tmp_path):
+    pytest.importorskip("openpyxl")
+    path = tmp_path / "book.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame({"x": [1, 2], "y": [0, 1]}).to_excel(
+            writer, sheet_name="train", index=False
+        )
+        pd.DataFrame({"z": [9]}).to_excel(writer, sheet_name="extra", index=False)
+
+    df = read_dataset(path, sheet="EXTRA")
+
+    assert list(df.columns) == ["z"]
+    assert df.attrs["sheet"] == "extra"
+    assert df.attrs["ignored_sheets"] == ["train"]
+
+
+def test_a_missing_sheet_lists_the_available_names(tmp_path):
+    pytest.importorskip("openpyxl")
+    path = tmp_path / "book.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame({"y": [0, 1]}).to_excel(writer, sheet_name="train", index=False)
+        pd.DataFrame({"y": [0, 1]}).to_excel(writer, sheet_name="extra", index=False)
+
+    with pytest.raises(SheetSelectionError, match=r"not found.*train.*extra"):
+        read_dataset(path, sheet="nope")
+
+
+def test_sheet_is_rejected_for_a_non_workbook(tmp_path):
+    path = tmp_path / "data.csv"
+    path.write_text("x,y\n1,0\n", encoding="utf-8")
+
+    with pytest.raises(SheetSelectionError, match=r"only applies to \.xlsx"):
+        read_dataset(path, sheet="train")
+
+
+def test_duplicate_header_positions_are_read_before_pandas_renames(tmp_path):
+    path = tmp_path / "dup.csv"
+    path.write_text("a,a,y\n1,9,0\n2,8,1\n", encoding="utf-8")
+
+    assert duplicate_header_positions(path) == {"a": [0, 1]}
+
+
+def test_duplicate_header_positions_ignore_line_endings(tmp_path):
+    path = tmp_path / "crlf.csv"
+    path.write_bytes(b"a,a,y\r\n1,9,0\r\n")
+
+    assert duplicate_header_positions(path) == {"a": [0, 1]}
+
+
+def test_a_genuine_dot_one_column_is_not_a_duplicate(tmp_path):
+    path = tmp_path / "real.csv"
+    path.write_text("a,a.1,y\n1,9,0\n", encoding="utf-8")
+
+    assert duplicate_header_positions(path) == {}
+
+
+def test_duplicate_header_positions_for_a_workbook(tmp_path):
+    pytest.importorskip("openpyxl")
+    path = tmp_path / "dup.xlsx"
+    pd.DataFrame([[1, 9, 0]], columns=["a", "a", "y"]).to_excel(path, index=False)
+
+    assert duplicate_header_positions(path) == {"a": [0, 1]}
 
 
 @pytest.mark.parametrize("suffix", ["jsonl", "ndjson"])

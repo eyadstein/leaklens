@@ -30,7 +30,11 @@ from .leakage import (
 )
 from .missingness import audit_missingness
 from .paths import PathOutsideRoot
-from .readers import read_dataset
+from .readers import (
+    SheetSelectionError,
+    duplicate_header_positions,
+    read_dataset,
+)
 from .report_schema import REPORT_SCHEMA_URL, report_schema
 from .scale import CancelToken, ScaleError, audit_large, streamable
 from .scale.budget import MIB
@@ -119,8 +123,44 @@ def _narrate(plan, args):
         return plan.with_narration("ai_unavailable")
 
 
-def _read_dataset(path):
-    return read_dataset(path)
+def _read_dataset(path, sheet=None):
+    return read_dataset(path, sheet=sheet)
+
+
+def _duplicate_header_guard(path, selected, *, allow, sheet=None):
+    """Refuse a column selection that matches more than one original header."""
+    duplicates = duplicate_header_positions(path, sheet=sheet)
+    if not duplicates:
+        return 0
+    ambiguous = [name for name in selected if name and name in duplicates]
+    if ambiguous and not allow:
+        for name in ambiguous:
+            positions = ", ".join(str(index) for index in duplicates[name])
+            print(
+                f"leaklens: column {name!r} appears {len(duplicates[name])} times "
+                f"in {path} at positions {positions}; refusing to guess which "
+                "one to audit. Rename the columns, or pass "
+                "--allow-duplicate-headers to audit the first occurrence.",
+                file=sys.stderr,
+            )
+        return 2
+    for name, positions in duplicates.items():
+        shown = ", ".join(str(index) for index in positions)
+        if name in ambiguous:
+            print(
+                f"leaklens: auditing the first of {len(positions)} columns named "
+                f"{name!r} in {path} at positions {shown} because "
+                "--allow-duplicate-headers was given",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"leaklens: duplicate column {name!r} in {path} at positions "
+                f"{shown}; pandas renamed later occurrences and each is audited "
+                "as a separate column",
+                file=sys.stderr,
+            )
+    return 0
 
 
 def _read_error(path, exc):
@@ -1037,6 +1077,21 @@ def main(argv=None) -> int:
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("train", nargs="?")
     p.add_argument("--target")
+    p.add_argument(
+        "--sheet",
+        help=(
+            "worksheet to audit in a .xlsx workbook (default: the first sheet); "
+            "matched exactly, then case-insensitively when unambiguous"
+        ),
+    )
+    p.add_argument(
+        "--allow-duplicate-headers",
+        action="store_true",
+        help=(
+            "audit the first occurrence of a duplicated column instead of "
+            "refusing an ambiguous --target/--time/--group"
+        ),
+    )
     p.add_argument("--test")
     p.add_argument("--time")
     p.add_argument(
@@ -1183,7 +1238,14 @@ def main(argv=None) -> int:
     )
     p.add_argument("--out", default="models")
     p.add_argument("--tracking-uri", default="sqlite:///mlflow.db")
-    p.add_argument("--json", action="store_true")
+    p.add_argument(
+        "--json",
+        action="store_true",
+        help=(
+            "print the full audit report as JSON to stdout; redirect it "
+            "(> report.json) to save a file"
+        ),
+    )
     p.add_argument(
         "--explain",
         action="store_true",
@@ -1387,6 +1449,9 @@ def main(argv=None) -> int:
         p.error("give a CSV and/or --scan PATH")
     if a.train and not target:
         p.error("--target is required with a CSV")
+    if a.sheet and not str(a.train or "").lower().endswith(".xlsx"):
+        print("leaklens: --sheet only applies to .xlsx input", file=sys.stderr)
+        return 2
     if a.arena and not a.train:
         p.error("--arena needs a CSV")
 
@@ -1429,6 +1494,18 @@ def main(argv=None) -> int:
                 and (test_path is None or streamable(test_path))
                 and train_bytes > budget.memory_bytes / 8
             )
+    if a.train:
+        for path, sheet in ((a.train, a.sheet), (test_path, None)):
+            if not path:
+                continue
+            code = _duplicate_header_guard(
+                path,
+                (target, time_col, group_col),
+                allow=a.allow_duplicate_headers,
+                sheet=sheet,
+            )
+            if code:
+                return code
     if use_scale:
         blocked = []
         if a.arena:
@@ -1546,14 +1623,24 @@ def main(argv=None) -> int:
             rep["skipped"] = large.skipped
     elif a.train:
         try:
-            tr = _read_dataset(a.train)
+            tr = _read_dataset(a.train, a.sheet)
         except ImportError as e:
             p.error(str(e))
+        except SheetSelectionError as exc:
+            print(f"leaklens: {exc}", file=sys.stderr)
+            return 2
         except (OSError, ValueError) as exc:
             # A wrong path or an unreadable file used to reach pandas as a
             # traceback and exit 1, which a CI gate reads as "leakage found".
             print(_read_error(a.train, exc), file=sys.stderr)
             return 2
+        if tr.attrs.get("ignored_sheets"):
+            print(
+                f"leaklens: workbook has {len(tr.attrs['ignored_sheets']) + 1} "
+                f"sheets; auditing {tr.attrs.get('sheet')!r} only "
+                f"(ignored: {', '.join(tr.attrs['ignored_sheets'])})",
+                file=sys.stderr,
+            )
         # A typo used to reach a detector as a KeyError traceback and exit 1,
         # which reads as "leakage found". Name the column and exit 2 instead.
         for column, label in ((target, "target"), (time_col, "time")):
@@ -1571,12 +1658,25 @@ def main(argv=None) -> int:
                 file=sys.stderr,
             )
             return 2
+        if target:
+            empty = int(tr[target].isna().sum())
+            if empty:
+                print(
+                    f"leaklens: target column {target!r} has {empty} of "
+                    f"{len(tr)} values empty ({100 * empty // len(tr)}%); rows "
+                    "without a label are skipped by the target-leak checks, so "
+                    "this audit covers only the labelled rows",
+                    file=sys.stderr,
+                )
         fs += scan(tr, target, threshold)
         if test_path:
             try:
                 te = _read_dataset(test_path)
             except ImportError as e:
                 p.error(str(e))
+            except SheetSelectionError as exc:
+                print(f"leaklens: {exc}", file=sys.stderr)
+                return 2
             except (OSError, ValueError) as exc:
                 print(_read_error(test_path, exc), file=sys.stderr)
                 return 2

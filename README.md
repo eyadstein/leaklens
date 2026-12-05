@@ -462,7 +462,7 @@ If an optional dependency is missing, the command raises an `ImportError` that n
 
 | Flag | Output |
 |---|---|
-| `--json` | machine-readable report on stdout |
+| `--json` | machine-readable report on stdout (`> report.json` to save it) |
 | `--sarif FILE` | SARIF 2.1.0 with evidence and fingerprints |
 | `--html FILE` | single self-contained report with a severity legend |
 | `--badge FILE` | shields.io endpoint JSON with the trust score |
@@ -508,7 +508,8 @@ All benchmarks are hand-written regression guards shaped around supported rules.
 - Every kind is scoped to the surface that emits it: a code rule does not audit a CSV, and a dataset detector does not read your notebook. Supported formats differ per command.
 - Feature-overlap and near-duplicate checks sample at most 50,000 and 20,000 rows, so very large files are bounded rather than exhaustive.
 - LeakLens measures statistical association, not domain semantics. A column that only becomes known after the outcome - `duration` in the UCI Bank Marketing data is the standard example - can be unavailable at prediction time and still fall below the leak threshold, so it is not reported. Check when each feature becomes available.
-- An Excel workbook is read from its first sheet; LeakLens warns with the sheet names it ignored. Convert the sheet you need to CSV when that is not the first one.
+- An Excel workbook is read from its first sheet by default; `--sheet NAME` selects another worksheet (matched exactly, then case-insensitively when unambiguous). LeakLens names any sheets it ignored.
+- A duplicated column header is ambiguous: pandas renames the later occurrence (`a` becomes `a.1`). Selecting a duplicated `--target`, `--time` or `--group` is refused with exit 2 and the positions are named; `--allow-duplicate-headers` keeps the old first-occurrence behaviour. Duplicates that are not selected are announced but still audited as separate columns. A target column with some empty labels is announced because the target-leak checks skip unlabelled rows; an entirely empty target remains an exit-2 error.
 - Diagnostic engines (drift, pipeline, text, deep learning, AI, monitoring intake) never change the trust score or exit code, and AI hypotheses are capped at medium severity and remain experimental.
 - Missingness findings cap at medium severity and never modify data or splits.
 - Image hashing has documented blind spots (colour-only differences, crops beyond 5%, letterboxing), and declared-split checks compare file bytes only, not perceptual similarity.

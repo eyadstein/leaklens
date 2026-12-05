@@ -119,6 +119,81 @@ def test_a_non_utf8_csv_names_the_fix_not_just_the_codec(tmp_path, capsys):
     assert "Traceback" not in err
 
 
+def test_a_duplicate_target_header_is_refused_not_silently_mangled(tmp_path, capsys):
+    path = tmp_path / "dup.csv"
+    path.write_text("a,a,y\n1,9,0\n2,8,1\n3,7,0\n", encoding="utf-8")
+
+    assert main([str(path), "--target", "a"]) == 2
+
+    err = capsys.readouterr().err
+    assert "column 'a' appears 2 times" in err
+    assert "positions 0, 1" in err
+    assert "--allow-duplicate-headers" in err
+    assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("argv", [[], ["--stream", "always"]])
+def test_the_duplicate_guard_runs_before_the_streaming_path(tmp_path, argv):
+    path = tmp_path / "dup.csv"
+    path.write_text("a,a,y\n1,9,0\n2,8,1\n3,7,0\n", encoding="utf-8")
+
+    assert main([str(path), "--target", "a", *argv]) == 2
+
+
+def test_allow_duplicate_headers_audits_the_first_occurrence(tmp_path, capsys):
+    path = tmp_path / "dup.csv"
+    path.write_text("a,a,y\n1,9,0\n2,8,1\n3,7,0\n", encoding="utf-8")
+
+    assert main([str(path), "--target", "a", "--allow-duplicate-headers"]) == 0
+
+    err = capsys.readouterr().err
+    assert "first of 2 columns named 'a'" in err
+
+
+def test_duplicate_non_target_headers_are_announced_but_allowed(tmp_path, capsys):
+    path = tmp_path / "dup.csv"
+    path.write_text("a,a,y\n1,9,0\n2,8,1\n3,7,0\n", encoding="utf-8")
+
+    assert main([str(path), "--target", "y"]) == 0
+
+    err = capsys.readouterr().err
+    assert "duplicate column 'a'" in err
+    assert "each is audited as a separate column" in err
+
+
+def test_a_partially_null_target_is_announced(tmp_path, capsys):
+    path = tmp_path / "partial.csv"
+    path.write_text("x,y\n1,0\n2,\n3,1\n4,\n5,0\n6,1\n", encoding="utf-8")
+
+    assert main([str(path), "--target", "y"]) == 0
+
+    err = capsys.readouterr().err
+    assert "2 of 6 values empty" in err
+    assert "covers only the labelled rows" in err
+
+
+def test_the_sheet_flag_selects_a_worksheet(tmp_path, capsys):
+    pytest.importorskip("openpyxl")
+    path = tmp_path / "book.xlsx"
+    with pd.ExcelWriter(path) as writer:
+        pd.DataFrame({"x": [1, 2], "y": [0, 1]}).to_excel(
+            writer, sheet_name="train", index=False
+        )
+        pd.DataFrame({"feature": [1, 2], "y": [0, 1]}).to_excel(
+            writer, sheet_name="extra", index=False
+        )
+
+    assert main([str(path), "--target", "y", "--sheet", "EXTRA"]) == 0
+    assert "auditing 'extra' only" in capsys.readouterr().err
+
+
+def test_the_sheet_flag_is_rejected_for_a_csv(tmp_path, capsys):
+    path = _dataset(tmp_path, v=[1, 2, 3, 4], y=[0, 1, 0, 1])
+
+    assert main([str(path), "--target", "y", "--sheet", "train"]) == 2
+    assert "only applies to .xlsx" in capsys.readouterr().err
+
+
 def test_images_rejects_a_missing_folder_instead_of_reporting_clean(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["images", "no_such_train", "no_such_test"])
