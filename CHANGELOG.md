@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.15.1 - 2026-12-05
+
+Changes in the `0.15.1` patch release. Release notes are in
+[docs/releases/0.15.1.md](docs/releases/0.15.1.md).
+
+- **A duplicated target header is refused, not silently mangled.** pandas
+  renames a repeated header `a,a` to `a`,`a.1`, so `--target a` used to audit
+  one of the two columns and print a clean score. A `--target`, `--time` or
+  `--group` that matches more than one original header now exits `2` and names
+  the column and its 0-based positions. `--allow-duplicate-headers` audits the
+  first occurrence deliberately; a duplicate that is not selected is announced
+  and audited as separate columns. CSV, TSV, gzip CSV and XLSX headers are read
+  before pandas renames them.
+- **A partially-null target is reported.** A label column with some empty rows
+  still audits, but the run now says how many rows were empty instead of
+  leaving it implicit.
+- **A workbook can be read from a named sheet.** `--sheet NAME` selects a
+  worksheet (exact match, then case-insensitive when unambiguous); a missing or
+  ambiguous name exits `2` and lists the available sheets. The first sheet
+  remains the default, and ignored sheets are still named.
+- **The OpenTelemetry cap is `<1.47`.** The `[api]`/`[app]` extras accept
+  `opentelemetry-api` 1.45 and 1.46; 1.47 changed a FastAPI dependency and is
+  excluded until the adapter catches up.
+- **The feedback guide is linked from every page footer.** The static site
+  points at `docs/FEEDBACK.md` from all pages, including the demo.
+- **The demo sidebar uses a level-2 heading.** A skipped heading level in the
+  demo page is fixed for screen-reader navigation.
+- **The `--json` docs explain the Windows PowerShell encoding.** Windows
+  PowerShell 5 writes `>` redirection as UTF-16; the README now shows
+  `Out-File -Encoding utf8` for a portable report file.
+
 ## 0.15.0 - 2026-12-05
 
 Changes in the `0.15.0` release. The package is published on PyPI; release notes

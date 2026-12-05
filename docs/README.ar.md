@@ -452,7 +452,7 @@ python -m leaklens.bench_data
 ```yaml
 repos:
   - repo: https://github.com/eyadstein/leaklens
-    rev: v0.15.0
+    rev: v0.15.1
     hooks:
       - id: leaklens
 ```

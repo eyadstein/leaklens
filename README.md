@@ -462,7 +462,7 @@ If an optional dependency is missing, the command raises an `ImportError` that n
 
 | Flag | Output |
 |---|---|
-| `--json` | machine-readable report on stdout (`> report.json` to save it) |
+| `--json` | machine-readable report on stdout; save it with `> report.json`, or `--json \| Out-File -Encoding utf8 report.json` on Windows PowerShell 5, whose `>` writes UTF-16 |
 | `--sarif FILE` | SARIF 2.1.0 with evidence and fingerprints |
 | `--html FILE` | single self-contained report with a severity legend |
 | `--badge FILE` | shields.io endpoint JSON with the trust score |
@@ -553,7 +553,7 @@ Pre-commit hook:
 ```yaml
 repos:
   - repo: https://github.com/eyadstein/leaklens
-    rev: v0.15.0
+    rev: v0.15.1
     hooks:
       - id: leaklens
 ```

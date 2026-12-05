@@ -510,3 +510,8 @@ except on localhost.
 * The mobile layout, error states and offline fallback are covered by the site
   checks and the live-engine tests, but a real deployed backend is not exercised
   by CI.
+* Duplicate header names are refused by the CLI only. `/audit` and the live scan
+  let pandas rename `a,a` to `a,a.1`, then audit the first `a`; a request whose
+  target name is duplicated can therefore return a score for one of the two
+  columns. Inspect the columns with `/inspect` first, or run the CLI, until
+  issue #581 is resolved for the API.
