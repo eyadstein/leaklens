@@ -52,7 +52,9 @@ def show(fs, key, audit_data=None, impact_data=None):
 
 
 with t1:
-    up = st.file_uploader("Training CSV", type="csv", key="tr")
+    up = st.file_uploader(
+        "Training CSV (.csv, .csv.gz or .zip)", type=["csv", "gz", "zip"], key="tr"
+    )
     if up:
         from leaklens.api import UploadLimits, validate_upload_size
         from leaklens.readers import DatasetLimitError, read_dataset
@@ -69,7 +71,9 @@ with t1:
         )
         thr = st.slider("Leak threshold", 0.80, 1.00, 0.95, 0.01)
         te_up = st.file_uploader(
-            "Optional test CSV (checks overlap)", type="csv", key="te"
+            "Optional test CSV (.csv, .csv.gz or .zip; checks overlap)",
+            type=["csv", "gz", "zip"],
+            key="te",
         )
         fs = scan(df, target, thr)
         impact_data = None
@@ -120,7 +124,9 @@ with t2:
         show(scan_source(code, "pasted"), key="code")
 
 with t3:
-    up3 = st.file_uploader("Training CSV", type="csv", key="ar")
+    up3 = st.file_uploader(
+        "Training CSV (.csv, .csv.gz or .zip)", type=["csv", "gz", "zip"], key="ar"
+    )
     if up3:
         from leaklens.api import UploadLimits, validate_upload_size
         from leaklens.readers import DatasetLimitError, read_dataset
