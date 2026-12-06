@@ -1,0 +1,126 @@
+# First run
+
+A short path from install to a result you can interpret. Every command here was
+run against the published `leaklens-ml==0.15.1`.
+
+## 1. Install
+
+```sh
+python -m pip install --upgrade leaklens-ml
+```
+
+Python 3.10 or newer. No optional extras are needed for CSV, TSV, JSON, JSONL or
+the Python/notebook scanner. Parquet, Feather, Excel, SQL, images and the apps
+are opt-in extras.
+
+## 2. Check the install
+
+```sh
+leaklens doctor
+```
+
+```text
+Python      : 3.14.3 (required >=3.10) OK
+LeakLens    : 0.15.1 at ...\site-packages\leaklens\cli.py
+CLI         : leaklens:run OK
+Core deps   : OK
+Extras      : none (of arena, parquet, feather, excel, images, app, yaml)
+Config      : none (ok)
+Result      : DOCTOR OK (no secrets, no network calls)
+```
+
+If this fails, the error names the missing piece. It never makes a network call.
+
+## 3. First audit
+
+If you cloned the repository, use the example that ships with it:
+
+```sh
+leaklens examples/data/leaky_transactions.csv --target is_fraud
+```
+
+If you only installed the package, create the same kind of file:
+
+```sh
+python -c "import numpy as np, pandas as pd; n=600; r=np.random.default_rng(0); d=pd.DataFrame({'txn_id':[f'T{i:05d}' for i in range(n)], 'amount':r.normal(60,15,n).round(2)}); d['refunded']=(r.random(n)<0.2).astype(int); d['chargeback_flag']=d['refunded']; d.to_csv('leak.csv', index=False)"
+leaklens leak.csv --target refunded
+```
+
+```text
+LeakLens trust score: 50/100
+[HIGH] target_leakage :: chargeback_flag :: alone predicts target (roc_auc=1.000)
+[MEDIUM] id_like :: txn_id :: 100.0% unique values; one value per row
+1 high, 1 medium
+```
+
+On your own data: `leaklens your.csv --target your_label`.
+
+## 4. Read the result
+
+- **Severity** is `high`, `medium` or `low`.
+- **Kind** names the check (`target_leakage`, `id_like`, `split_overlap`, …).
+- **Column** is where the evidence was found.
+- **Detail** is the observation, not a verdict.
+
+The trust score is `100` minus the weighted findings. It is a summary, not a
+certificate. A high finding exits `1`, a clean run exits `0`, and invalid input
+exits `2`, so the same command works in CI.
+
+## 5. Investigate a suspicious column
+
+Ask what the column will contain at prediction time. If it only exists after the
+outcome is known, it is leakage. To see the suggested fix:
+
+```sh
+leaklens leak.csv --target refunded --explain
+```
+
+Then remove the column and re-run. A clean second run is what makes the first
+finding meaningful:
+
+```sh
+python -c "import pandas as pd; pd.read_csv('leak.csv').drop(columns=['chargeback_flag','txn_id']).to_csv('clean.csv', index=False)"
+leaklens clean.csv --target refunded
+```
+
+If you have a held-out file, compare them:
+
+```sh
+leaklens train.csv --target label --test test.csv
+```
+
+If rows repeat by entity or time, say so:
+
+```sh
+leaklens orders.csv --target fraud --group customer_id
+leaklens sales.csv --target churned --time signed_up_at
+```
+
+## 6. Common mistakes
+
+- Auditing the label's copy and treating the high score as a good model.
+- Using accuracy on imbalanced data; a constant prediction can score well.
+- A random split when one customer, patient or device has many rows.
+- A random split on time-ordered data.
+- Fitting a scaler, imputer or encoder on the full dataset before the split.
+- Dropping every medium finding without reading it; `id_like` is a warning, not
+  proof of leakage.
+
+## 7. What LeakLens cannot tell you
+
+- It cannot prove a dataset is leak-free. It reports what it can observe from the
+  inputs it can read.
+- A flagged feature is not automatically leakage; the decision is yours.
+- It does not know your domain. A column whose meaning encodes the label may not
+  be caught unless it statistically behaves like the label.
+- It does not replace a held-out evaluation, a production shadow run or a review
+  of how the data was collected.
+
+## 8. Report a defect
+
+Include the LeakLens version (`leaklens --version`), the Python version, the
+`leaklens doctor` result, the command shape, and the finding. Do not attach
+private data; a few synthetic rows with the same column names are enough.
+
+- Issues: <https://github.com/eyadstein/leaklens/issues>
+- Security: `SECURITY.md` in the repository
