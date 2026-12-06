@@ -49,6 +49,16 @@ def test_timestamp_counter_is_not_id_like():
     assert not [f for f in scan(d, "y") if f.kind == "id_like"]
 
 
+def test_declared_time_column_is_not_id_like():
+    d = _df()
+    d["when"] = pd.date_range("2024-01-01", periods=len(d), freq="h").astype(str)
+    # The caller declared the role, so a string timestamp is not an identifier.
+    assert not [f for f in scan(d, "y", exclude=("when",)) if f.kind == "id_like"]
+    # Without the declaration the same column is still reported, so the
+    # exclusion is scoped to what the caller declared.
+    assert any(f.kind == "id_like" and f.column == "when" for f in scan(d, "y"))
+
+
 @pytest.mark.parametrize(
     "name",
     ["customer_id", "uuid", "guid", "key", "index", "idx", "row_id", "row"],
@@ -159,6 +169,15 @@ def test_cli_offset_aware_pair_without_overlap_exits_clean(tmp_path):
         }
     ).to_csv(test, index=False)
     assert main([str(train), "--test", str(test), "--target", "y", "--time", "t"]) == 0
+
+
+def test_cli_declared_time_column_is_not_reported_as_an_identifier(tmp_path, capsys):
+    d = _df()
+    d["when"] = pd.date_range("2024-01-01", periods=len(d), freq="h").astype(str)
+    path = tmp_path / "d.csv"
+    d.to_csv(path, index=False)
+    assert main([str(path), "--target", "y", "--time", "when"]) == 0
+    assert "id_like :: when" not in capsys.readouterr().out
 
 
 def test_cli_unknown_target_column_exits_two_without_a_traceback(tmp_path, capsys):

@@ -661,7 +661,7 @@ def run_audit_job(
                 "unknown_option_column",
             )
     try:
-        findings = scan(df, target, threshold)
+        findings = scan(df, target, threshold, exclude=(time_col,) if time_col else ())
         if test_df is not None:
             exact = split_overlap(df, test_df)
             findings += exact

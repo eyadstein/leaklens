@@ -16,6 +16,12 @@
   error now carries the same `details` as the HTTP API, so a duplicated target
   header shows the column and its 0-based positions instead of only in the
   prose message.
+- **A declared time column is no longer called an identifier.** Passing
+  `--time` (or `time` to `/audit`) used to leave the same column eligible for
+  the `id_like` probe, so every string timestamp was reported as "one value per
+  row" even though the caller had already given it a role. The declared time
+  column is now excluded from that probe; an undeclared unique string column is
+  still reported.
 
 ## 0.15.1 - 2026-12-05
 

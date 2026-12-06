@@ -1668,7 +1668,7 @@ def main(argv=None) -> int:
                     "this audit covers only the labelled rows",
                     file=sys.stderr,
                 )
-        fs += scan(tr, target, threshold)
+        fs += scan(tr, target, threshold, exclude=(time_col,) if time_col else ())
         if test_path:
             try:
                 te = _read_dataset(test_path)
