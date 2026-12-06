@@ -21,7 +21,7 @@ contributors, and a seeded backlog is not demand.
 | Open issues | 441 | A deliberately seeded backlog, not requests. | Demand, or a healthy triage state. |
 | Closed issues | 163 | The backlog is being worked. | That outside users filed them. |
 | `good first issue` / `help wanted` / `enhancement` / `bug` | 125 / 365 / 380 / 7 | Contribution paths exist at scale. | That they are all actionable today. |
-| PyPI releases | 14 (`0.4.0` → `0.15.0`) | Fast iteration; `0.15.0` uploaded 2026-12-05. | Stability. |
+| PyPI releases | 15 (`0.4.0` → `0.15.1`) | Fast iteration; `0.15.1` uploaded 2026-12-05. | Stability. |
 | PyPI downloads, last day / week / month | 11 / 141 / 610 | Some automated installs plus a few humans. | 610 unique users. |
 | GitHub views, last 14 days | 459 / 19 unique | Near-zero organic discovery. | A funnel. |
 | GitHub clones, last 14 days | 1,755 / 234 unique | CI and bots clone far more than people. | 234 interested developers. |

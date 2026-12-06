@@ -387,13 +387,13 @@ def test_audit_partially_null_target_still_audits():
 def test_audit_malformed_csv_is_a_400_without_internal_details():
     response = c.post(
         "/audit",
-        files={"file": ("bad.csv", b"name;value;y\ncaf\xe9;2;0\n", "text/csv")},
+        files={"file": ("bad.csv", b"name;value;y\n\xff\xfe;2;0\n", "text/csv")},
         data={"target": "y"},
     )
 
     assert response.status_code == 400
     assert "Traceback" not in response.text
-    assert "caf" not in response.text
+    assert "name;value" not in response.text
 
 
 def test_audit_unexpected_failure_is_a_generic_500(monkeypatch):

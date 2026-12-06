@@ -588,6 +588,43 @@ def test_dataset_target_is_required_and_must_exist(tmp_path):
     assert client.get(f"/api/datasets/{dataset_id}/report").status_code == 409
 
 
+def test_dataset_duplicate_target_header_reports_positions(tmp_path):
+    """The workspace keeps the structured refusal, not just the prose."""
+    (tmp_path / "dup.csv").write_text(
+        "a,a,y\n1,9,0\n2,8,1\n3,7,0\n4,6,1\n", encoding="utf-8"
+    )
+    client = _client(tmp_path)
+
+    dataset_id, status = _run_dataset(client, path="dup.csv", target="a")
+
+    assert status["state"] == "failed"
+    assert status["error"]["code"] == "ambiguous_target"
+    assert status["error"]["status"] == 422
+    assert status["error"]["details"] == {"column": "a", "positions": [0, 1]}
+    # Same shape as the HTTP API error body, without a stack trace or a path.
+    assert set(status["error"]) == {"status", "code", "message", "details"}
+    assert "Traceback" not in status["error"]["message"]
+    assert str(tmp_path) not in json.dumps(status["error"])
+    assert client.get(f"/api/datasets/{dataset_id}/results").status_code == 409
+
+
+def test_dataset_all_null_target_keeps_its_error_code(tmp_path):
+    (tmp_path / "null.csv").write_text("x,y\n1,\n2,\n3,\n", encoding="utf-8")
+    client = _client(tmp_path)
+
+    _dataset_id, status = _run_dataset(client, path="null.csv", target="y")
+
+    assert status["state"] == "failed"
+    assert status["error"]["code"] == "all_null_target"
+    assert status["error"]["details"] == {"column": "y"}
+
+
+def test_page_renders_duplicate_header_details(tmp_path):
+    page = _client(tmp_path).get("/").text
+    assert "error.details || {}" in page
+    assert "details.positions" in page
+
+
 def test_dataset_held_out_file_drives_the_impact_section(tmp_path):
     _dataset(tmp_path)
     client = _client(tmp_path)

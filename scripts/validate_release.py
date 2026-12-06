@@ -5,7 +5,7 @@ Three jobs:
 * prove that a tag is publishable - tag format, package version match, and the
   workflow ref that triggered the run;
 * prove that a built wheel and source distribution contain exactly the files
-  the tagged source says they must, byte for byte, and nothing else;
+  the tagged source says they must, and nothing else;
 * prove that the version declared in ``pyproject.toml`` (authoritative) is the
   same in the runtime package, ``CITATION.cff`` and the changelog heading, and
   that ``CITATION.cff`` carries a real ``date-released`` that agrees with the
@@ -16,6 +16,19 @@ packaging configuration (``pyproject.toml`` package data plus the ``MANIFEST.in`
 directives) rather than a hand-maintained file list, so the check tracks the tag
 instead of drifting from it. Archives are inspected as data: no member is
 imported or executed.
+
+Three different comparisons live here, and they are deliberately not the same:
+
+* *logical source content* (``--wheel``/``--sdist``) - every packaged member must
+  exist and match the working tree. Text members are compared with CRLF folded
+  to LF so a Windows checkout and an LF archive agree; binary members are
+  compared byte for byte.
+* *exact binary integrity* - a downloaded distribution is verified against the
+  SHA-256 digest the index publishes, never by logical content.
+* *published package verification* (``scripts/check_published_release.py``) - an
+  already-published version is compared to a fresh build member by member,
+  which is the only reliable identity check because ``python -m build`` is not
+  byte-reproducible.
 """
 
 from __future__ import annotations
@@ -50,6 +63,25 @@ _EGG_INFO = _PACKAGE_NAME.replace("-", "_") + ".egg-info/"
 _WHEEL_METADATA = ("METADATA", "WHEEL", "RECORD")
 _SDIST_METADATA = ("PKG-INFO", "pyproject.toml", "MANIFEST.in")
 _SDIST_ROOT_FILES = frozenset({"setup.cfg", "README.md", "LICENSE"})
+# Logical text comparison only: a Windows checkout stores CRLF where the archive
+# keeps the committed LF. Binary members are always compared byte for byte.
+_TEXT_SUFFIXES = frozenset(
+    {
+        ".cff",
+        ".cfg",
+        ".in",
+        ".json",
+        ".md",
+        ".py",
+        ".pyi",
+        ".rst",
+        ".toml",
+        ".txt",
+        ".yaml",
+        ".yml",
+    }
+)
+_TEXT_NAMES = frozenset({"LICENSE"})
 
 
 def package_version(path: Path) -> str:
@@ -429,11 +461,25 @@ def validate(tag: str, version: str, event: str = "release", ref: str = "") -> N
         raise ValueError(f"manual dispatch must run from refs/heads/main (got {ref!r})")
 
 
+def logical_bytes(name: str, data: bytes) -> bytes:
+    """Return a text member's content with CRLF folded to LF; binary stays exact.
+
+    Line endings are a checkout detail, not release content, so a Windows
+    working tree must not fail against an LF archive. Everything else is still
+    compared byte for byte, and a modified text file still differs.
+    """
+    if Path(name).suffix.lower() in _TEXT_SUFFIXES or Path(name).name in _TEXT_NAMES:
+        return data.replace(b"\r\n", b"\n")
+    return data
+
+
 def _check_contents(source_root: Path, names, read, label: str) -> None:
     """Fail when a packaged member differs from the file in the source tree."""
     for name in names:
         source = source_root / name
-        if not source.is_file() or read(name) != source.read_bytes():
+        if not source.is_file():
+            raise ValueError(f"{label} member {name} is missing from the source tree")
+        if logical_bytes(name, read(name)) != logical_bytes(name, source.read_bytes()):
             raise ValueError(f"{label} member {name} does not match the source tree")
 
 
