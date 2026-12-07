@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **An unreadable nbformat 3 worksheet is a parse error, not a clean scan.**
+  The v3 reader skipped a worksheet that was not an object or had no `cells`
+  list, so a notebook such as `{"worksheets": [{}]}` scanned as empty: trust
+  score 100, "No leakage found." and exit 0. It now gets the same
+  `parse_error` as a v4 notebook without a cell list. In a v3 notebook,
+  `[cell N]` is the cell's position across all worksheets, counting heading,
+  markdown and raw cells, which is the index the same cell gets after
+  nbformat's v3 -> v4 upgrade. v4 notebooks are unchanged.
+
 ## 0.15.2 - 2026-12-07
 
 Changes in the `0.15.2` patch release. Release notes are in

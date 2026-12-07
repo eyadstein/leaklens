@@ -142,3 +142,94 @@ def test_an_unreadable_notebook_shape_is_a_parse_error_not_a_crash(tmp_path, doc
 
     kinds = {f.kind for f in scan_file(path)}
     assert kinds == {"parse_error"}
+
+
+def test_nbformat_3_cell_numbers_match_the_v4_upgrade(tmp_path):
+    # nbformat's v3 -> v4 upgrade flattens the worksheets in order and turns every
+    # cell into one v4 cell (a heading becomes markdown), so [cell N] counts the
+    # heading, markdown and raw cells in both layouts.
+    load = ["import pandas as pd\n", "X = pd.read_csv('data.csv')\n"]
+    leaky = [
+        "from sklearn.model_selection import train_test_split\n",
+        "from sklearn.preprocessing import StandardScaler\n",
+        "X = StandardScaler().fit_transform(X)\n",
+        "split = train_test_split(X, y, random_state=0, stratify=y)\n",
+    ]
+    v3 = {
+        "nbformat": 3,
+        "worksheets": [
+            {
+                "cells": [
+                    {"cell_type": "heading", "level": 1, "source": ["Title"]},
+                    {"cell_type": "code", "prompt_number": 1, "input": load},
+                    {"cell_type": "markdown", "source": ["Notes"]},
+                ]
+            },
+            {
+                "cells": [
+                    {"cell_type": "raw", "source": ["raw"]},
+                    {"cell_type": "code", "prompt_number": 2, "input": leaky},
+                ]
+            },
+        ],
+    }
+    v4 = {
+        "nbformat": 4,
+        "cells": [
+            {"cell_type": "markdown", "source": ["# Title"]},
+            _code(load, 1),
+            {"cell_type": "markdown", "source": ["Notes"]},
+            {"cell_type": "raw", "source": ["raw"]},
+            _code(leaky, 2),
+        ],
+    }
+    path = tmp_path / "nb.ipynb"
+    scans = []
+    for document in (v4, v3):
+        path.write_text(json.dumps(document), encoding="utf-8")
+        scans.append(
+            [(f.severity, f.kind, f.column, f.detail) for f in scan_file(path)]
+        )
+    modern, legacy = scans
+
+    assert legacy == modern
+    assert ("preprocess_before_split", f"{path}[cell 4]:3") in {
+        (kind, column) for _, kind, column, _ in legacy
+    }
+
+
+@pytest.mark.parametrize(
+    "worksheets",
+    [[{}], [{"cells": None}], [{"cells": "nope"}], [{"cells": {"0": {}}}], ["nope"]],
+)
+def test_a_v3_worksheet_without_a_cell_list_is_a_parse_error(tmp_path, worksheets):
+    # Skipping such a worksheet left no cells, which scanned as a clean notebook.
+    path = tmp_path / "odd.ipynb"
+    path.write_text(
+        json.dumps({"nbformat": 3, "worksheets": worksheets}), encoding="utf-8"
+    )
+
+    kinds = {f.kind for f in scan_file(path)}
+    assert kinds == {"parse_error"}
+
+
+@pytest.mark.parametrize(
+    "text", ['{"name": "pkg", "version": "1.0.0"}', "[1, 2]", "not json"]
+)
+def test_a_file_that_is_not_a_notebook_is_a_parse_error(tmp_path, text):
+    path = tmp_path / "data.ipynb"
+    path.write_text(text, encoding="utf-8")
+
+    kinds = {f.kind for f in scan_file(path)}
+    assert kinds == {"parse_error"}
+
+
+@pytest.mark.parametrize(
+    "document",
+    [{"cells": []}, {"worksheets": []}, {"worksheets": [{"cells": []}]}],
+)
+def test_an_empty_notebook_is_clean_in_either_layout(tmp_path, document):
+    path = tmp_path / "empty.ipynb"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    assert scan_file(path) == []
