@@ -521,3 +521,44 @@ def test_config_section_describes_the_real_loader():
     assert "--config" in section
     assert "does not read it" not in section
     assert "[leaklens]" not in section
+
+
+def test_robots_txt_points_at_the_deployed_sitemap():
+    """Pages serves docs/ as the site root, so robots.txt must live there."""
+    robots = (DOCS / "robots.txt").read_text(encoding="utf-8")
+    assert "User-agent: *" in robots
+    assert "Allow: /" in robots
+    sitemap = re.search(r"^Sitemap: (\S+)$", robots, re.MULTILINE)
+    assert sitemap, "robots.txt lost its sitemap URL"
+    root = re.search(
+        r'rel="canonical" href="(https://[^/]+/[^/]+/)"',
+        (DOCS / "index.html").read_text(encoding="utf-8"),
+    )
+    assert root, "index.html lost its canonical root"
+    assert sitemap.group(1) == f"{root.group(1)}sitemap.xml"
+    assert (DOCS / "sitemap.xml").is_file()
+
+
+def test_index_json_ld_is_valid_and_honest():
+    """Structured data must describe the application, not invent ratings."""
+    text = (DOCS / "index.html").read_text(encoding="utf-8")
+    blocks = re.findall(
+        r'<script type="application/ld\+json">(.*?)</script>', text, re.DOTALL
+    )
+    assert len(blocks) == 1
+    data = json.loads(blocks[0])
+    assert data["@context"] == "https://schema.org"
+    assert data["@type"] == "SoftwareApplication"
+    assert data["name"] == "LeakLens"
+    assert data["url"] == "https://eyadstein.github.io/leaklens/"
+    assert data["offers"] == {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+    for absent in ("aggregateRating", "review", "ratingValue", "screenshot"):
+        assert absent not in data
+
+
+def test_first_run_guide_is_linked_from_the_site():
+    """The guide is deployed as Markdown; link the rendered GitHub copy."""
+    needle = "https://github.com/eyadstein/leaklens/blob/main/docs/FIRST_RUN.md"
+    for page in ("index.html", "docs.html"):
+        assert needle in (DOCS / page).read_text(encoding="utf-8")
+    assert (DOCS / "FIRST_RUN.md").is_file()
