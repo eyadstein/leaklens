@@ -556,7 +556,7 @@ Pre-commit hook:
 ```yaml
 repos:
   - repo: https://github.com/eyadstein/leaklens
-    rev: v0.15.1
+    rev: v0.15.2
     hooks:
       - id: leaklens
 ```

@@ -69,6 +69,7 @@
         <ul>
           <li><a href="#install">Install</a></li>
           <li><a href="#quickstart">Quickstart</a></li>
+          <li><a href="https://github.com/eyadstein/leaklens/blob/main/docs/FIRST_RUN.md" rel="noopener">First run guide</a></li>
           <li><a href="#detections">Detections</a></li>
         </ul>
         <h2>Usage</h2>
@@ -105,7 +106,7 @@
 leaklens --version
 leaklens doctor</code></pre>
           </div>
-          <p><code>leaklens doctor</code> checks the interpreter, install location, entry point, core dependencies, optional extras and TOML validity without a network call. A missing optional extra is reported but does not fail the check.</p>
+          <p><code>leaklens doctor</code> checks the interpreter, install location, entry point, core dependencies, optional extras and TOML validity without a network call. A missing optional extra is reported but does not fail the check. If you want a guided path from install to a first interpreted result, follow the <a href="https://github.com/eyadstein/leaklens/blob/main/docs/FIRST_RUN.md" rel="noopener">first run guide</a>.</p>
           <div class="docs-callout"><strong>Windows:</strong> use <code>py -3 -m pip install --upgrade leaklens-ml</code> if <code>python</code> is not on PATH. <strong>Linux/macOS:</strong> if pip reports <code>externally-managed-environment</code>, create a virtual environment first.</div>
           <h3>Optional extras</h3>
           <div class="table-wrap">
@@ -344,10 +345,10 @@ leaklens --scan . --sarif leaklens.sarif</code></pre>
 - run: leaklens train.csv --target label --fail-under 80</code></pre>
           </div>
           <div class="docs-code">
-            <div class="docs-code-bar"><span>.pre-commit-config.yaml</span><button class="copy-button" type="button" data-copy="repos:&#10;  - repo: https://github.com/eyadstein/leaklens&#10;    rev: v0.15.1&#10;    hooks:&#10;      - id: leaklens">Copy</button></div>
+            <div class="docs-code-bar"><span>.pre-commit-config.yaml</span><button class="copy-button" type="button" data-copy="repos:&#10;  - repo: https://github.com/eyadstein/leaklens&#10;    rev: v0.15.2&#10;    hooks:&#10;      - id: leaklens">Copy</button></div>
             <pre><code>repos:
   - repo: https://github.com/eyadstein/leaklens
-    rev: v0.15.1
+    rev: v0.15.2
     hooks:
       - id: leaklens</code></pre>
           </div>
@@ -539,6 +540,7 @@ python -m leaklens.public_api</code></pre>
         <ul>
           <li><a href="docs.html#install">Install</a></li>
           <li><a href="docs.html#quickstart">Quickstart</a></li>
+          <li><a href="https://github.com/eyadstein/leaklens/blob/main/docs/FIRST_RUN.md" rel="noopener">First run guide</a></li>
           <li><a href="docs.html#cli">CLI reference</a></li>
           <li><a href="docs.html#api">API &amp; UI</a></li>
         </ul>
