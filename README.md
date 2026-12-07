@@ -20,6 +20,7 @@
 - [Why leakage matters](#why-leakage-matters)
 - [Quick start](#quick-start)
 - [See it catch a leak](#see-it-catch-a-leak)
+- [Articles and learning resources](#articles-and-learning-resources)
 - [What it detects](#what-it-detects)
 - [Architecture](#architecture)
 - [Audit lifecycle](#audit-lifecycle)
@@ -126,6 +127,12 @@ leaklens examples/data/clean_transactions.csv --target is_fraud
 ```
 
 `examples/data/` also holds the dataset and split fixtures the demo page replays, so its copyable commands work in a clone. A scan that finds only low-severity notes still exits `0`, which is what a passing CI run looks like.
+
+## Articles and learning resources
+
+[**Your ML model has 100% accuracy. Should you trust it? A practical guide to data leakage auditing**](https://dev.to/eyad_ahmed/your-ml-model-has-100-accuracy-should-you-trust-it-a-practical-guide-to-data-leakage-auditing-1j1d) — the dev.to original. A hands-on walkthrough of the three places leakage hides, the audit that finds each one, and the fix, using copyable `leaklens` commands.
+
+The same guide is available on [Medium](https://medium.com/@eyad.ahmed.abdelkareem/your-ml-model-has-100-accuracy-should-you-trust-it-a-practical-guide-to-data-leakage-auditing-5e1a132eb166) if you prefer that platform. It is syndicated from the dev.to post, which remains the original and canonical source.
 
 ## What it detects
 
@@ -500,7 +507,7 @@ To publish a trust badge, run `leaklens --scan . --badge badge.json`, commit the
 - Dataset detectors have 12 synthetic cases (`python -m leaklens.bench_data`, [docs/DATA_BENCHMARK.md](docs/DATA_BENCHMARK.md)); missingness, drift, pipeline, text, deep learning, vision, SQL and AI each have their own labeled benchmark under `docs/`.
 - A static sample of 1,725 public notebooks that split their data found that 38% fit a preprocessing step before the split or on test data ([docs/STUDY.md](docs/STUDY.md)).
 - The real-world corpus holds 60 public notebooks, but only 8 have reviewed labels; on those 8 the scanner scores precision/recall/F1 1.00 ([docs/REALWORLD.md](docs/REALWORLD.md)). That is a smoke check on a tiny, non-random sample, not a population accuracy estimate.
-- The independent AI check measures accuracy 0.833, precision 0.767, recall 0.958 and FPR 0.292 on 48 reviewed units, with every mistake listed ([docs/AI_REALWORLD.md](docs/AI_REALWORLD.md)); the shipped model has no second independent holdout, and the missing H2 corpus is published as a shortfall rather than a number ([docs/AI_REALWORLD_H2.md](docs/AI_REALWORLD_H2.md)).
+- The external AI check measures accuracy 0.833, precision 0.767, recall 0.958 and FPR 0.292 on 48 reviewed units, with every mistake listed ([docs/AI_REALWORLD.md](docs/AI_REALWORLD.md)); the shipped model has no second independent holdout, and the missing H2 corpus is published as a shortfall rather than a number ([docs/AI_REALWORLD_H2.md](docs/AI_REALWORLD_H2.md)).
 
 All benchmarks are hand-written regression guards shaped around supported rules. They are not real-world accuracy claims, and no benchmark number here is a production guarantee. Scanner runtime measurements and the source-cache decision are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 

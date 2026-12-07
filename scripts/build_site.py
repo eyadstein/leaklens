@@ -57,6 +57,8 @@ ALLOWED_EXTERNAL_HOSTS = {
     "github.com",
     "pypi.org",
     "eyadstein.github.io",
+    "dev.to",
+    "medium.com",
 }
 VOID_TAGS = {
     "area",

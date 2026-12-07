@@ -20,6 +20,7 @@
 - [データリークとは](#データリークとは)
 - [クイックスタート](#クイックスタート)
 - [リーク検出の実例](#リーク検出の実例)
+- [記事と学習リソース](#記事と学習リソース)
 - [検出できる問題](#検出できる問題)
 - [アーキテクチャ](#アーキテクチャ)
 - [監査ライフサイクル](#監査ライフサイクル)
@@ -86,6 +87,12 @@ LeakLens trust score: 50/100
 ```
 
 `chargeback_flag` は目的変数を特徴量にコピーしたもので、そのカラムを削除するまで精度は完璧に見えます。`demo.csv` は生成されるファイルであり、リポジトリには保存されません。[チュートリアルノートブック](../examples/leak_walkthrough.ipynb)では 3 つのリークを仕込んで順に修正し、[examples/advanced_leaks.py](../examples/advanced_leaks.py)ではハイパーパラメーター調整、目的変数エンコーディング、特徴選択、グループ交差検証、時系列順序を扱います。
+
+## 記事と学習リソース
+
+[**MLモデルの精度が100%になった。信じていいのか？データリーク監査の実践ガイド**](https://dev.to/eyad_ahmed/your-ml-model-has-100-accuracy-should-you-trust-it-a-practical-guide-to-data-leakage-auditing-1j1d) — dev.to のオリジナル記事（英語）。リークが潜む3つの場所、それぞれを見つける監査、修正方法を、コピーして使える `leaklens` コマンドで解説します。
+
+同じガイドは [Medium](https://medium.com/@eyad.ahmed.abdelkareem/your-ml-model-has-100-accuracy-should-you-trust-it-a-practical-guide-to-data-leakage-auditing-5e1a132eb166) でも読めます。dev.to の記事からの転載で、オリジナルかつ canonical（正規 URL）も dev.to 側です。
 
 ## 検出できる問題
 
