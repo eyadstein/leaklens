@@ -372,7 +372,7 @@ def near_duplicate_finding(*, matches, examined, total_test, total_train, sample
     )
 
 
-def id_like(df, target, ratio=0.98):
+def id_like(df, target, ratio=0.98, exclude=()):
     """Near-unique columns that behave like a per-row identifier.
 
     String columns are reported on uniqueness alone: identifiers there rarely
@@ -382,12 +382,17 @@ def id_like(df, target, ratio=0.98):
     limitation: a numeric identifier with an uninformative name (e.g.
     `customer`) is not reported here; single_feature_leaks still catches it
     when it predicts the target.
+
+    ``exclude`` holds columns the caller has already given a role (the declared
+    time column): a string timestamp is unique per row by nature, so flagging it
+    as an identifier is noise rather than evidence.
     """
     out = []
     if len(df) < 50:
         return out
+    skip = set(exclude)
     for c in df.columns:
-        if c == target:
+        if c == target or c in skip:
             continue
         kind = df[c].dtype.kind
         if kind not in "OSUiuf":
@@ -501,10 +506,10 @@ def categorical_target_leaks(df, target, threshold=0.95, min_rows=50):
     return out
 
 
-def scan(df, target, threshold=0.95):
+def scan(df, target, threshold=0.95, exclude=()):
     return (
         single_feature_leaks(df, target, threshold)
-        + id_like(df, target)
+        + id_like(df, target, exclude=exclude)
         + categorical_target_leaks(df, target)
     )
 

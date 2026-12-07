@@ -491,6 +491,29 @@ def test_audit_measures_group_and_temporal_overlap(client):
     assert payload["impact"]["temporal_overlap"] is True
 
 
+def test_audit_declared_time_column_is_not_id_like(client):
+    n = 50
+    frame = pd.DataFrame(
+        {
+            "x": np.arange(n, dtype=float),
+            "when": pd.date_range("2024-01-01", periods=n, freq="h").astype(str),
+            "y": [0, 1] * (n // 2),
+        }
+    )
+    response = client.post(
+        "/audit",
+        files=multipart(name="data.csv", data=csv_bytes(frame)),
+        data={"target": "y", "time": "when"},
+    )
+    assert response.status_code == 200, response.text
+    flagged = [
+        f
+        for f in response.json()["findings"]
+        if f["kind"] == "id_like" and f["column"] == "when"
+    ]
+    assert not flagged
+
+
 def test_audit_rejects_unknown_or_invalid_options(client):
     unknown = client.post(
         "/audit", files=multipart(), data={"target": "definitely-missing"}

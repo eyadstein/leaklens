@@ -279,7 +279,7 @@ STARTER_CONFIG = """# LeakLens settings for this project.
 # Latest published GitHub tag. Bump only in a release commit: the tag is pushed
 # before the package is published, so generated configs never point at a tag
 # that cannot be fetched.
-PRE_COMMIT_REV = "v0.15.1"
+PRE_COMMIT_REV = "v0.15.2"
 
 PRE_COMMIT_SNIPPET = f"""repos:
   - repo: https://github.com/eyadstein/leaklens
@@ -1668,7 +1668,7 @@ def main(argv=None) -> int:
                     "this audit covers only the labelled rows",
                     file=sys.stderr,
                 )
-        fs += scan(tr, target, threshold)
+        fs += scan(tr, target, threshold, exclude=(time_col,) if time_col else ())
         if test_path:
             try:
                 te = _read_dataset(test_path)

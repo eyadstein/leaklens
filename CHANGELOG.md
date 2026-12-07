@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.15.2 - 2026-12-07
+
+Changes in the `0.15.2` patch release. Release notes are in
+[docs/releases/0.15.2.md](docs/releases/0.15.2.md). It carries the fixes merged
+since `0.15.1`.
 
 - **gzip and ZIP compressed CSV input.** `data.csv.gz` and `data.zip` now read
   from the API and Streamlit UI as well as from disk, `.tsv.zip` uses the tab
@@ -22,6 +26,17 @@
   error now carries the same `details` as the HTTP API, so a duplicated target
   header shows the column and its 0-based positions instead of only in the
   prose message.
+- **A declared time column is no longer called an identifier.** Passing
+  `--time` (or `time` to `/audit`) used to leave the same column eligible for
+  the `id_like` probe, so every string timestamp was reported as "one value per
+  row" even though the caller had already given it a role. The declared time
+  column is now excluded from that probe; an undeclared unique string column is
+  still reported, and the temporal checks still run.
+- **A first-run guide covers install to interpretation.** `docs/FIRST_RUN.md`
+  walks through install, `doctor`, a first audit, reading severity and exit
+  codes, investigating a column, common mistakes, what the tool cannot tell you,
+  and how to report a defect. Every command was run against the published
+  package.
 
 ## 0.15.1 - 2026-12-05
 

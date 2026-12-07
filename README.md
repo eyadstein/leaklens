@@ -83,6 +83,9 @@ LeakLens trust score: 100/100
 No leakage found.
 ```
 
+A longer walk-through, including common mistakes, what the tool cannot tell you,
+and how to report a defect, is in [docs/FIRST_RUN.md](docs/FIRST_RUN.md).
+
 On your own data, run `leaklens your_dataset.csv --target your_label`; add `--test your_test.csv` for a held-out split and `--time your_date_column` for temporal checks. CSV, TSV, JSON and JSONL read out of the box, and any of the text formats can be gzip-compressed (`data.csv.gz`) or wrapped in a ZIP archive that holds one data file (`data.zip`); decompression is capped at 256 MiB; Parquet and Feather need `pyarrow` (`.[parquet]`/`.[feather]`) and Excel needs `openpyxl` (`.[excel]`).
 
 Nothing to install yet? The [interactive demo](https://eyadstein.github.io/leaklens/demo.html) replays real scanner output in the browser. It is prerecorded and no Python runs there; the CLI is the live audit.
@@ -553,7 +556,7 @@ Pre-commit hook:
 ```yaml
 repos:
   - repo: https://github.com/eyadstein/leaklens
-    rev: v0.15.1
+    rev: v0.15.2
     hooks:
       - id: leaklens
 ```

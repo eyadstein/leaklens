@@ -127,7 +127,7 @@ def run(
     if drop_leaks:
         dropped = [
             f.column
-            for f in scan(d, target)
+            for f in scan(d, target, exclude=(time_col,) if time_col else ())
             if f.kind == "id_like"
             or (f.kind == "target_leakage" and f.severity == "high")
         ]

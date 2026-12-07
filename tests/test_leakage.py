@@ -49,6 +49,26 @@ def test_timestamp_counter_is_not_id_like():
     assert not [f for f in scan(d, "y") if f.kind == "id_like"]
 
 
+def test_declared_time_column_is_not_id_like():
+    d = _df()
+    d["when"] = pd.date_range("2024-01-01", periods=len(d), freq="h").astype(str)
+    # The caller declared the role, so a string timestamp is not an identifier.
+    assert not [f for f in scan(d, "y", exclude=("when",)) if f.kind == "id_like"]
+    # Without the declaration the same column is still reported, so the
+    # exclusion is scoped to what the caller declared.
+    assert any(f.kind == "id_like" and f.column == "when" for f in scan(d, "y"))
+
+
+@pytest.mark.parametrize("name", ["when", "signed_up_at", "event_ts", "created_at"])
+def test_any_declared_time_column_name_is_excluded_from_id_like(name):
+    d = _df()
+    d[name] = pd.date_range("2024-01-01", periods=len(d), freq="h").astype(str)
+    d["reference"] = [f"r{i}" for i in range(len(d))]
+    flagged = {f.column for f in scan(d, "y", exclude=(name,)) if f.kind == "id_like"}
+    # The declared column is exempt; a different unique string is still one.
+    assert flagged == {"reference"}
+
+
 @pytest.mark.parametrize(
     "name",
     ["customer_id", "uuid", "guid", "key", "index", "idx", "row_id", "row"],
@@ -159,6 +179,51 @@ def test_cli_offset_aware_pair_without_overlap_exits_clean(tmp_path):
         }
     ).to_csv(test, index=False)
     assert main([str(train), "--test", str(test), "--target", "y", "--time", "t"]) == 0
+
+
+def test_cli_declared_time_column_is_not_reported_as_an_identifier(tmp_path, capsys):
+    d = _df()
+    d["when"] = pd.date_range("2024-01-01", periods=len(d), freq="h").astype(str)
+    path = tmp_path / "d.csv"
+    d.to_csv(path, index=False)
+    assert main([str(path), "--target", "y", "--time", "when"]) == 0
+    assert "id_like :: when" not in capsys.readouterr().out
+
+
+def test_cli_declared_time_column_keeps_temporal_findings(tmp_path, capsys):
+    # Excluding the declared time column from the identifier probe must not
+    # remove the temporal check itself.
+    train = tmp_path / "train.csv"
+    test = tmp_path / "test.csv"
+    n = 60
+    pd.DataFrame(
+        {
+            "signed_up_at": pd.date_range("2024-01-01", periods=n, freq="h").astype(
+                str
+            ),
+            "x": np.arange(n, dtype=float),
+            "y": [0, 1] * (n // 2),
+        }
+    ).to_csv(train, index=False)
+    pd.DataFrame(
+        {
+            "signed_up_at": pd.date_range("2024-01-02", periods=n, freq="h").astype(
+                str
+            ),
+            "x": np.arange(n, dtype=float),
+            "y": [0, 1] * (n // 2),
+        }
+    ).to_csv(test, index=False)
+
+    assert (
+        main(
+            [str(train), "--test", str(test), "--target", "y", "--time", "signed_up_at"]
+        )
+        == 1
+    )
+    out = capsys.readouterr().out
+    assert "temporal_leakage" in out
+    assert "id_like :: signed_up_at" not in out
 
 
 def test_cli_unknown_target_column_exits_two_without_a_traceback(tmp_path, capsys):

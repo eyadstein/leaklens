@@ -39,6 +39,7 @@ def test_temporal_split(tmp_path):
         tracking_uri=_uri(tmp_path),
     )
     assert len(res) == 3
+    assert "t" not in res.attrs["dropped"]
 
 
 def test_regression(tmp_path):
