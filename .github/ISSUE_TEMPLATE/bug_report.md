@@ -9,11 +9,16 @@ labels: bug
 
 **What happened**
 
-**Minimal code or CSV to reproduce**
-<!-- A few synthetic rows are usually enough. Never paste data you cannot share. -->
+**Exact command**
+<!-- The full leaklens command, flags included. -->
 
 **Expected**
 
-**Version** (`pip show leaklens-ml`)
+**Output**
+<!-- Paste what it printed, with any sensitive values removed. -->
 
-**Environment** (OS, Python version, install extras, e.g. `pip install "leaklens-ml[app]"`)
+**Minimal code or CSV to reproduce**
+<!-- A few synthetic rows are usually enough. Never paste data you cannot share. -->
+
+**Version and environment**
+<!-- `leaklens --version`, `leaklens doctor`, OS, Python version and any extras, e.g. `pip install "leaklens-ml[app]"`. Run `leaklens doctor` before filing: it names a missing core dependency. -->
