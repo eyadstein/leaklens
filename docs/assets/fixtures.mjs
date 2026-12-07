@@ -10,7 +10,7 @@ export const fixtures = {
     "dataset": "leaklens.leakage.scan / score",
     "duplicateChecks": "leaklens.leakage.split_overlap / feature_overlap / near_duplicate_overlap",
     "prerecorded": true,
-    "sourceNote": "Fixtures are regenerated from the source tree that builds this site. Version 0.15.1 is the published PyPI release.",
+    "sourceNote": "Fixtures are regenerated from the source tree that builds this site. Version 0.15.2 is the published PyPI release.",
     "note": "Every finding on the demo page is real output from the Python scanners, generated at build time. The browser never executes LeakLens; run the CLI for a live audit."
   },
   "code": [

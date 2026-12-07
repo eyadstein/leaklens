@@ -1,7 +1,7 @@
 # First run
 
 A short path from install to a result you can interpret. Every command here was
-run against the published `leaklens-ml==0.15.1`.
+run against the published `leaklens-ml==0.15.2`.
 
 ## 1. Install
 
@@ -21,7 +21,7 @@ leaklens doctor
 
 ```text
 Python      : 3.14.3 (required >=3.10) OK
-LeakLens    : 0.15.1 at ...\site-packages\leaklens\cli.py
+LeakLens    : 0.15.2 at ...\site-packages\leaklens\cli.py
 CLI         : leaklens:run OK
 Core deps   : OK
 Extras      : none (of arena, parquet, feather, excel, images, app, yaml)

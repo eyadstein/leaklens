@@ -288,7 +288,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: eyadstein/leaklens@v0.15.1
+      - uses: eyadstein/leaklens@v0.15.2
         with:
           path: .
 ```
@@ -296,7 +296,7 @@ jobs:
 スキャンが終了コード `1` を返すとステップは失敗します。重大度「高」の検出結果がある場合、または `fail-under` を設定していて信頼スコアがそれを下回る場合です。診断専用の検出結果でステップが失敗することはありません。`fail-under` 入力はリリース `v0.13.0` より後に追加されたため、この入力を設定するワークフローは `v0.14.0` 以降を固定する必要があります。
 
 ```yaml
-      - uses: eyadstein/leaklens@v0.15.1
+      - uses: eyadstein/leaklens@v0.15.2
         with:
           path: .
           fail-under: 80
@@ -461,7 +461,7 @@ repos:
 
 ## ドキュメントとロードマップ
 
-最新の公開リリースは **0.15.1** です。リリース履歴と次のバージョン向けの変更は [CHANGELOG.md](../CHANGELOG.md) にあり、このファイルにはありません。
+最新の公開リリースは **0.15.2** です。リリース履歴と次のバージョン向けの変更は [CHANGELOG.md](../CHANGELOG.md) にあり、このファイルにはありません。
 
 実装済み: データセット、分割、コードの検出器。欠損値。モデルアリーナ。API とワークスペース。HTML、SARIF、JSON、バッジのレポート。ベースラインと抑制。エビデンスグラフと調査プラン。グループリーク。画像クラスタリングと宣言された分割の監査。そしてオプションの SQL、テキスト、深層学習、ドリフト、パイプライン、AI エンジンです。
 

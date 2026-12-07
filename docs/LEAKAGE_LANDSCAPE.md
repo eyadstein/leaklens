@@ -14,7 +14,7 @@ production monitoring platform does.
 
 | Project | Verified artefact | What it reads | Leakage relevance | Licence | Latest release |
 |---|---|---|---|---|---|
-| **LeakLens** | `docs/DETECTORS.md`, 65 kinds | Python/notebook AST, dataframes, SQL text, image manifests, DL configs | Pre-split/pre-CV ordering, target and group encodings, CV misuse, notebook order, split overlap, temporal/group leakage | MIT (this repo) | 0.15.1 |
+| **LeakLens** | `docs/DETECTORS.md`, 65 kinds | Python/notebook AST, dataframes, SQL text, image manifests, DL configs | Pre-split/pre-CV ordering, target and group encodings, CV misuse, notebook order, split overlap, temporal/group leakage | MIT (this repo) | 0.15.2 |
 | **Deepchecks** | `deepchecks/tabular/checks/train_test_validation/` | A train frame and a test frame the caller already split | `IndexTrainTestLeakage`, `TrainTestSamplesMix`, `DateTrainTestLeakageDuplicates`, `DateTrainTestLeakageOverlap`, `FeatureLabelCorrelationChange`, drift | AGPL-3.0 | 0.19.1, 2024-12-15 |
 | **Evidently** | `src/evidently/presets/` (`drift`, `classification`, `regression`, `recsys`, `dataset_stats`, `special`) | Reference and current datasets | Drift and quality; no train/test leakage check in the preset list | Apache-2.0 | v0.7.23, 2026-09-11 |
 | **Great Expectations** | Expectation suites + checkpoints | Batches from a data context | Schema/distribution expectations; no ML or split vocabulary | Apache-2.0 | 1.25.0, 2026-11-12 |

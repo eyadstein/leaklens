@@ -53,6 +53,18 @@ release date`, #652). No merged outside contribution yet.
 
 This is the reference point the 7-, 14- and 30-day follow-ups compare against.
 
+## Release 2026-12-07 — 0.15.2
+
+`leaklens-ml==0.15.2` was published on 2026-12-07 from
+`ee2e899337a2246aeb682fc7ae8e2502417dcd58` by the release workflow (run
+[47846006001](https://github.com/eyadstein/leaklens/actions/runs/47846006001)).
+It carries the declared-time-column fix from 0.15.1's known false positive.
+
+The baseline above is a dated snapshot and is left as measured. A release is
+not adoption: no invitation has been sent, no external person has installed
+0.15.2, and no independent audit exists. Only the follow-up measurements below
+may change those numbers, and only for something that actually happened.
+
 ## First-run audit
 
 Observed, from the repository:
