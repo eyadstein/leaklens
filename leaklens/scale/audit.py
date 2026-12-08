@@ -67,6 +67,7 @@ from ..leakage import (
     near_duplicate_finding,
     single_feature_leaks,
     split_overlap_finding,
+    target_composition_leaks,
     temporal_overlap_finding,
 )
 from ..missingness import (
@@ -966,6 +967,7 @@ def audit_large(
             findings.extend(
                 single_feature_leaks(train_result.sample, target, threshold)
             )
+            findings.extend(target_composition_leaks(train_result.sample, target))
         findings.extend(_id_like_findings(train_schema, target, distinct))
         categorical.sort(key=lambda item: item[0])
         findings.extend(finding for _index, finding in categorical)

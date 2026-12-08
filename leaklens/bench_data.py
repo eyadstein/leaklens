@@ -125,6 +125,14 @@ def _build_cases() -> list[DataCase]:
             "y": [0, 1] * 60,
         }
     )
+    composition = pd.DataFrame(
+        {
+            "casual": np.arange(120) % 17,
+            "registered": np.arange(120) % 23,
+            "temp": np.linspace(-5, 30, 120),
+        }
+    )
+    composition["cnt"] = composition["casual"] + composition["registered"]
 
     return [
         DataCase("clean numeric frame", "clean", False, lambda: _scan(clean), ""),
@@ -202,6 +210,13 @@ def _build_cases() -> list[DataCase]:
             False,
             lambda: temporal_overlap(by_time.iloc[:60], by_time.iloc[60:], "date"),
             "",
+        ),
+        DataCase(
+            "target reconstructed from two features",
+            "target",
+            True,
+            lambda: _scan(composition, "cnt"),
+            "target_composition",
         ),
     ]
 

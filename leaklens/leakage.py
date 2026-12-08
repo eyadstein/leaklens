@@ -506,11 +506,154 @@ def categorical_target_leaks(df, target, threshold=0.95, min_rows=50):
     return out
 
 
+def _floats(series) -> np.ndarray:
+    """Finite-friendly float view, including pandas nullable integer dtypes."""
+    numeric = pd.to_numeric(series, errors="coerce")
+    return numeric.astype("Float64").to_numpy(dtype="float64", na_value=np.nan)
+
+
+def _pair_expressions(a, b):
+    """The bounded arithmetic shapes checked for one column pair."""
+    yield "+", a + b
+    yield "-", a - b
+    yield "-", b - a
+    yield "*", a * b
+    if np.all(b != 0):
+        yield "/", a / b
+    if np.all(a != 0):
+        yield "/", b / a
+
+
+def target_composition_leaks(
+    df,
+    target,
+    max_rows=20000,
+    seed=0,
+    max_columns=32,
+    min_rows=50,
+):
+    """A numeric target reproduced by one +, -, * or / of two features.
+
+    This is a statistical check, not a proof. A match on (almost) every row is
+    what a target derived from features looks like: ``cnt = casual +
+    registered`` in the Bike Sharing dataset. A pair that is legitimate because
+    both columns are known before the outcome is reported too, so the finding
+    says "reproduces", not "leaks". Weighted sums, three-column combinations
+    and learned expressions are deliberately out of scope: they cannot be told
+    apart from a strong regression fit without claiming more than a
+    cross-validated score can prove. Bounded to 32 candidate columns, a
+    20,000-row sample and six expressions per pair, so the cost stays linear in
+    rows and quadratic in the column cap.
+    """
+    if target not in df.columns or df[target].dtype.kind not in "biuf":
+        return []
+    d = df[df[target].notna()]
+    if len(d) > max_rows:
+        d = d.sample(max_rows, random_state=seed)
+    if d[target].nunique() < 2:
+        return []
+    t_all = _floats(d[target])
+    candidates = []
+    for column in d.columns:
+        if column == target:
+            continue
+        series = d[column]
+        if series.dtype.kind not in "biuf" or series.nunique(dropna=True) < 2:
+            continue
+        candidates.append(column)
+        if len(candidates) >= max_columns:
+            break
+    if len(candidates) < 2:
+        return []
+    finite = t_all[np.isfinite(t_all)]
+    if len(finite) < min_rows:
+        return []
+    exact_tol = 1e-9 * max(1.0, float(np.abs(finite).max()))
+    integral = bool(np.all(np.abs(finite - np.round(finite)) <= exact_tol))
+    out = []
+    for index, first in enumerate(candidates):
+        a_all = _floats(d[first])
+        for second in candidates[index + 1 :]:
+            b_all = _floats(d[second])
+            keep = np.isfinite(a_all) & np.isfinite(b_all) & np.isfinite(t_all)
+            if int(keep.sum()) < min_rows:
+                continue
+            t, a, b = t_all[keep], a_all[keep], b_all[keep]
+            q75, q25 = np.percentile(t, [75, 25])
+            spread = float(q75 - q25)
+            for symbol, values in _pair_expressions(a, b):
+                with np.errstate(invalid="ignore", over="ignore", divide="ignore"):
+                    values = np.asarray(values, dtype="float64")
+                if not np.all(np.isfinite(values)):
+                    continue
+                residual = np.abs(t - values)
+                worst = float(residual.max())
+                rows = len(t)
+                if float((residual <= exact_tol).mean()) >= 0.999:
+                    severity = "high"
+                    detail = (
+                        f"target is reproduced by {first} {symbol} {second} on "
+                        f"{rows} rows (max residual {worst:.3g}); the target may "
+                        "be derived from these features"
+                    )
+                    observed = (
+                        f"max |target - ({first} {symbol} {second})| = {worst:.3g}"
+                    )
+                elif integral and worst < 0.5:
+                    severity = "medium"
+                    detail = (
+                        f"target is reproduced by {first} {symbol} {second} to "
+                        f"within rounding on {rows} rows (max residual {worst:.3g})"
+                    )
+                    observed = (
+                        f"max |target - ({first} {symbol} {second})| = {worst:.3g}, "
+                        "integer target"
+                    )
+                elif spread > 0 and worst <= 0.02 * spread:
+                    severity = "medium"
+                    detail = (
+                        f"target is reproduced by {first} {symbol} {second} to "
+                        f"within {worst / spread:.1%} of its interquartile range "
+                        f"on {rows} rows"
+                    )
+                    observed = (
+                        f"max |target - ({first} {symbol} {second})| = {worst:.3g} "
+                        f"over {rows} rows, within 2% of the target IQR"
+                    )
+                else:
+                    continue
+                label = f"{first} {symbol} {second}"
+                out.append(
+                    Finding(
+                        severity,
+                        "target_composition",
+                        label,
+                        detail,
+                        evidence=(
+                            Evidence(
+                                source="data",
+                                kind="statistic",
+                                description=(
+                                    "one arithmetic expression of two features "
+                                    "reproduces the target"
+                                ),
+                                location=label,
+                                observed=observed,
+                                expected="no arithmetic reconstruction of the target",
+                            ),
+                        ),
+                    )
+                )
+                break
+    return out
+
+
 def scan(df, target, threshold=0.95, exclude=()):
     return (
         single_feature_leaks(df, target, threshold)
         + id_like(df, target, exclude=exclude)
         + categorical_target_leaks(df, target)
+        + target_composition_leaks(df, target)
     )
 
 

@@ -160,16 +160,16 @@ def test_public_benchmark_counts_match_committed_reports():
     data = (DOCS / "DATA_BENCHMARK.md").read_text(encoding="utf-8")
     assert "| Cases | 117 |" in bench
     assert "| Leaky / clean | 63 / 54 |" in bench
-    assert "| Cases | 12 |" in data
-    assert "| Leaky / clean | 9 / 3 |" in data
+    assert "| Cases | 13 |" in data
+    assert "| Leaky / clean | 10 / 3 |" in data
 
     index = (DOCS / "index.html").read_text(encoding="utf-8")
     docs = (DOCS / "docs.html").read_text(encoding="utf-8")
     for text in (index, docs):
         assert "117" in text
         assert "63 leaky / 54 clean" in text
-        assert "12" in text
-        assert "9 leaky / 3 clean" in text
+        assert "13" in text
+        assert "10 leaky / 3 clean" in text
     assert "109" not in index
     assert "<td>109</td>" not in docs
 

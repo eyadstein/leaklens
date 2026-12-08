@@ -1867,7 +1867,7 @@ const benchmarkScene = (canvas) => {
     { label: "scanner cases", value: 63, tone: "leaky", source: "docs/BENCHMARK.md" },
     { label: "scanner clean", value: 54, tone: "clean", source: "docs/BENCHMARK.md" },
     { label: "advanced cases", value: 32, tone: "mixed", source: "docs/BENCHMARK.md" },
-    { label: "dataset leaky", value: 9, tone: "leaky", source: "docs/DATA_BENCHMARK.md" },
+    { label: "dataset leaky", value: 10, tone: "leaky", source: "docs/DATA_BENCHMARK.md" },
     { label: "dataset clean", value: 3, tone: "clean", source: "docs/DATA_BENCHMARK.md" },
     { label: "real-world leaks", value: 5, tone: "leaky", source: "docs/REALWORLD.md" },
     { label: "real-world clean", value: 3, tone: "clean", source: "docs/REALWORLD.md" },

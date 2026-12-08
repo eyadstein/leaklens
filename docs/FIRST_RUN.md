@@ -116,6 +116,28 @@ leaklens sales.csv --target churned --time signed_up_at
 - It does not replace a held-out evaluation, a production shadow run or a review
   of how the data was collected.
 
+### The composition gap
+
+A target that is arithmetic over its features is reported by
+`target_composition` when one `+`, `-`, `*` or `/` of two numeric columns
+reproduces it (`cnt = casual + registered`). What it does **not** cover:
+
+- three or more columns (`total = a + b + c`),
+- weighted sums (`revenue = 3 * price + tax`), learned expressions and
+  non-linear formulas,
+- counts reconstructed from categorical columns, or from a column that is
+  itself derived from the target.
+
+Those stay statistical guesses, 100/100 on such a dataset means "nothing this
+tool knows how to check fired", and that is the main reason a full score is not
+a clean bill of health.
+
+### Report a finding without leaking data
+
+Name the finding kind and the columns (`target_composition: casual + registered`),
+not the rows behind it. When you file an issue, reproduce with a handful of
+synthetic rows that keep the column names and the relationship, as in §8.
+
 ## 8. Report a defect
 
 Include the LeakLens version (`leaklens --version`), the Python version, the

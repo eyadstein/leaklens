@@ -127,6 +127,13 @@ DETECTORS: tuple[Detector, ...] = (
     ),
     _entry("id_like", "dataset", "medium", "id_like", "identifier column"),
     _entry(
+        "target_composition",
+        "dataset",
+        "high",
+        "target_composition",
+        "target reconstructed from two features",
+    ),
+    _entry(
         "categorical_target_leakage",
         "dataset",
         "high",

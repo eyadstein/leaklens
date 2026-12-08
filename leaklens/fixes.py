@@ -8,6 +8,7 @@ FIXES = {
     "fit_on_eval_data": "Fit on X_train, then call .transform() (not .fit_transform()) on validation/test data.",
     "encoder_before_split": "Usually harmless, but fit encoders on training data and use handle_unknown='ignore' to be safe.",
     "target_leakage": "Drop the column or confirm it is known at prediction time; on its own it predicts the target.",
+    "target_composition": "Two features reproduce the target arithmetically. If either column is recorded after the outcome, drop it; if both are genuinely known before prediction, the target is deterministic and a model cannot be evaluated on it. Suppress the finding with a reason once you have confirmed which case applies.",
     "id_like": "Drop identifier columns; they let models memorize rows instead of learning patterns.",
     "split_overlap": "Deduplicate before splitting, or split by group so the same row cannot land on both sides.",
     "temporal_leakage": "Split by time: train on earlier data and test on later data.",

@@ -128,7 +128,7 @@ measurable.
 ## 7. Capability selection for this phase (Phase 20P)
 
 The candidate gaps were weighed against what the code and tests actually show,
-not against how many detectors exist. Current state: 65 deterministic finding
+not against how many detectors exist. Current state: 66 deterministic finding
 kinds (`docs/DETECTORS.md`); the authored 22-case matrix still has 0 failures;
 the scanner floods least on single-call preprocessing order and most on
 multi-stage flow, which is why the ordering detectors keep growing.

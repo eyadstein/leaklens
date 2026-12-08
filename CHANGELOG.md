@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **A target rebuilt from two features is now reported as
+  `target_composition`.** The Bike Sharing dataset is the classic case:
+  `cnt = casual + registered`, so a model shown `casual` and `registered` is
+  reading the answer. The dataset audit checks each pair of numeric columns
+  for `+`, `-`, `*` and `/` and reports an exact match as `high` and a match
+  inside rounding (or 2% of the target's interquartile range) as `medium`.
+  Detection is bounded to 32 candidate columns, 20 000 sampled rows and six
+  expressions per pair. Three-term combinations, weighted sums and learned
+  expressions are deliberately out of scope: they cannot be separated from a
+  strong regression fit by a deterministic rule, so they stay a documented
+  gap rather than a guess. `high` because an exact reconstruction is a
+  number, not a correlation; if both columns are genuinely known before the
+  outcome the target is deterministic and the finding is suppressed with a
+  reason.
 - **An unreadable nbformat 3 worksheet is a parse error, not a clean scan.**
   The v3 reader skipped a worksheet that was not an object or had no `cells`
   list, so a notebook such as `{"worksheets": [{}]}` scanned as empty: trust

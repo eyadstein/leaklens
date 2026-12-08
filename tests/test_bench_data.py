@@ -10,9 +10,9 @@ def test_dataset_benchmark_has_no_errors():
 
 def test_dataset_benchmark_metrics():
     metrics = evaluate()
-    assert metrics["n"] == 12
-    assert (metrics["leaky"], metrics["clean"]) == (9, 3)
-    assert metrics["tp"] == 9
+    assert metrics["n"] == 13
+    assert (metrics["leaky"], metrics["clean"]) == (10, 3)
+    assert metrics["tp"] == 10
     assert metrics["fp"] == 0
     assert metrics["tn"] == 3
     assert metrics["fn"] == 0
