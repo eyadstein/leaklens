@@ -8,9 +8,13 @@ labels: bug
      A leak that should have been caught has "Missed leakage". -->
 
 **What happened**
+<!-- One or two sentences: the behaviour that is wrong. -->
 
 **Exact command**
 <!-- The full leaklens command, flags included. -->
+
+**Input shape**
+<!-- Rows, columns, dtypes, target and group names. Names only, never values. -->
 
 **Expected**
 
@@ -20,5 +24,8 @@ labels: bug
 **Minimal code or CSV to reproduce**
 <!-- A few synthetic rows are usually enough. Never paste data you cannot share. -->
 
+**Does it happen every run?**
+<!-- A changing result points at sampling or an unseeded split. -->
+
 **Version and environment**
-<!-- `leaklens --version`, `leaklens doctor`, OS, Python version and any extras, e.g. `pip install "leaklens-ml[app]"`. Run `leaklens doctor` before filing: it names a missing core dependency. -->
+<!-- `leaklens --version`, `leaklens doctor`, OS, Python version and any extras, e.g. `pip install "leaklens-ml[app]"`. Run `leaklens doctor` first: it names a missing core dependency. -->

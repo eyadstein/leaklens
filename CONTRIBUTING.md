@@ -1,12 +1,14 @@
 # Contributing to LeakLens
 
 1. Fork and clone, then `python -m venv .venv` and activate it.
-2. `pip install -e ".[dev,app]"`
+2. `pip install -e ".[dev,app,yaml]"` (`yaml` is needed by `bench_pipeline`).
 3. Make your change and add a test in `tests/`.
 4. `pytest -q`, `ruff check leaklens tests scripts`, `ruff format --check leaklens tests scripts`,
-   `leaklens --scan leaklens`, and every benchmark CI runs (`bench`, `bench_data`, `bench_missing`,
+   `leaklens --scan leaklens`, and the benchmarks CI runs (`bench`, `bench_data`, `bench_missing`,
    `bench_drift`, `bench_pipeline`, `bench_text`, `bench_dl`, `bench_vision`, `bench_ai`,
-   `bench_investigation`, `bench_realworld`) must pass. `.github/workflows/ci.yml` is authoritative.
+   `bench_investigation`, `bench_realworld --no-profile`) must pass. `bench_sql` runs in CI's
+   separate `sql` job and needs `pip install -e ".[sql]"`. `.github/workflows/ci.yml` is
+   authoritative.
 5. Open a PR with a short description of the leak it detects or the bug it fixes.
 
 ### Running tests with coverage
