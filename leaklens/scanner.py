@@ -1352,17 +1352,14 @@ def scan_file(path) -> list[Finding]:
     raw_cells = nb.get("cells")
     if raw_cells is None:
         worksheets = nb.get("worksheets")
-        raw_cells = (
-            [
-                c
-                for ws in worksheets
-                if isinstance(ws, dict)
-                for c in (ws.get("cells") or [])
-                if isinstance(c, dict)
-            ]
-            if isinstance(worksheets, list)
-            else None
-        )
+        # Flatten in order, as nbformat's v3 -> v4 upgrade does, so every cell keeps
+        # the [cell N] it would have in v4. A worksheet without a cell list is
+        # unreadable, not empty: raw_cells stays None and becomes a parse_error.
+        if isinstance(worksheets, list) and all(
+            isinstance(ws, dict) and isinstance(ws.get("cells"), list)
+            for ws in worksheets
+        ):
+            raw_cells = [c for ws in worksheets for c in ws["cells"]]
     if not isinstance(raw_cells, list):
         return [Finding("low", "parse_error", str(p), "notebook has no cell list")]
     for i, c in enumerate(raw_cells):
