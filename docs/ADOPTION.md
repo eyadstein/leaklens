@@ -54,7 +54,12 @@ the repository's own audience, not the campaign.
 | PyPI, last day / week / month | 11 / 141 / 610 | unavailable (HTTP 429) | re-read in the 2026-12-15 measurement below |
 
 Open PRs: one, from an outside contributor (`ci(release): validate citation
-release date`, #652). No merged outside contribution yet.
+release date`, #652). Merged outside PRs do exist - for example #560, #561,
+#562, #563 and #564 all merged on 2026-11-14 - but a merged drive-by patch is a
+contribution, not evidence that its author installed the package, ran an audit
+or uses the result. Corrected on 2026-12-10 from the pull-request API; the
+earlier wording said no outside contribution had been merged, which the merge
+history contradicts.
 
 This is the reference point the 7-, 14- and 30-day follow-ups compare against.
 
