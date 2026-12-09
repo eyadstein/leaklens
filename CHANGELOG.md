@@ -38,6 +38,14 @@
   link the LinkedIn post and article alongside dev.to and Medium, and
   [ADOPTION.md](docs/ADOPTION.md) carries the pending 2026-12-15 measurement
   checklist instead of a forecast.
+- **The declared scikit-learn range now stops at the last API the AI layer was
+  verified on (`>=1.3,<1.10`).** scikit-learn 1.10 removed
+  `LogisticRegression(penalty=...)`, which the opt-in AI layer passes, so CI
+  resolved 1.10 on Python 3.14 and turned red (run `48379279131`, 67 failures
+  from that one constructor). The base install, the dataset audit and every
+  detector are unaffected; the cap restores the reproducible environment the
+  checked-in model artifact was fitted and verified in. Raising it needs a
+  regenerated artifact, not just a wider range. A meta test asserts the cap.
 
 ## 0.15.2 - 2026-12-07
 

@@ -39,7 +39,10 @@ requires-python = ">=3.10"
 dependencies = [
     "pandas>=2.0",
     "numpy>=1.24",
-    "scikit-learn>=1.3",
+    # 1.10 removed LogisticRegression(penalty=...), which the opt-in AI layer
+    # passes, and the checked-in model artifact is verified on 1.9. Raise this
+    # cap only together with a regenerated artifact. See run 48379279131.
+    "scikit-learn>=1.3,<1.10",
     "tomli>=2.0; python_version < '3.11'",
 ]
 
