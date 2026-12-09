@@ -134,6 +134,8 @@ leaklens examples/data/clean_transactions.csv --target is_fraud
 
 The same guide is available on [Medium](https://medium.com/@eyad.ahmed.abdelkareem/your-ml-model-has-100-accuracy-should-you-trust-it-a-practical-guide-to-data-leakage-auditing-5e1a132eb166) if you prefer that platform. It is syndicated from the dev.to post, which remains the original and canonical source.
 
+Shorter versions ran on LinkedIn: a [feed post](https://www.linkedin.com/feed/update/urn:li:activity:7535832192074182657/) and a [LinkedIn article](https://www.linkedin.com/pulse/your-ml-model-has-100-accuracy-should-you-trust-eyad-ahmed-vrnoe/). LinkedIn requires a sign-in, so these are pointers, not citable copies.
+
 ## What it detects
 
 | Surface | Checks |

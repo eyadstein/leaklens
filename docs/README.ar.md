@@ -94,6 +94,8 @@ LeakLens trust score: 50/100
 
 الدليل نفسه متاح على [Medium](https://medium.com/@eyad.ahmed.abdelkareem/your-ml-model-has-100-accuracy-should-you-trust-it-a-practical-guide-to-data-leakage-auditing-5e1a132eb166) لمن يفضّل تلك المنصة، وهو منقول عن مقال dev.to الذي يبقى النسخة الأصلية والمصدر الرسمي.
 
+نُشرت نسخ أقصر على LinkedIn: [منشور في التغذية](https://www.linkedin.com/feed/update/urn:li:activity:7535832192074182657/) و[مقال على LinkedIn](https://www.linkedin.com/pulse/your-ml-model-has-100-accuracy-should-you-trust-eyad-ahmed-vrnoe/). تتطلب LinkedIn تسجيل الدخول، لذا فهذه إشارات فقط وليست نسخاً قابلة للاقتباس.
+
 ## ما الذي يكتشفه
 
 | السطح | الفحوص |

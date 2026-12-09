@@ -94,6 +94,8 @@ LeakLens trust score: 50/100
 
 同じガイドは [Medium](https://medium.com/@eyad.ahmed.abdelkareem/your-ml-model-has-100-accuracy-should-you-trust-it-a-practical-guide-to-data-leakage-auditing-5e1a132eb166) でも読めます。dev.to の記事からの転載で、オリジナルかつ canonical（正規 URL）も dev.to 側です。
 
+短縮版は LinkedIn にも掲載されています: [フィード投稿](https://www.linkedin.com/feed/update/urn:li:activity:7535832192074182657/) と [LinkedIn 記事](https://www.linkedin.com/pulse/your-ml-model-has-100-accuracy-should-you-trust-eyad-ahmed-vrnoe/)。LinkedIn はログインが必要なため、これらは参照先であり引用可能な複製ではありません。
+
 ## 検出できる問題
 
 | 対象領域 | チェック内容 |

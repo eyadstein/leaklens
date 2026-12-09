@@ -25,6 +25,19 @@
   `[cell N]` is the cell's position across all worksheets, counting heading,
   markdown and raw cells, which is the index the same cell gets after
   nbformat's v3 -> v4 upgrade. v4 notebooks are unchanged.
+- **The roadmap now states what is shipped instead of listing it as future
+  work.** [ROADMAP.md](ROADMAP.md) is the single canonical roadmap and separates
+  completed work, work in progress, the six planned workstreams with acceptance
+  criteria, deferred features and out-of-scope refusals. Already-shipped
+  capabilities that were still described as planned are marked as done, and the
+  phase record keeps its history with an honest per-phase status. No behaviour,
+  version or public API changes.
+- **Documentation counts and resources are reconciled.** The detector count in
+  [LEAKAGE_LANDSCAPE.md](docs/LEAKAGE_LANDSCAPE.md) matches the generated
+  contract (66 kinds, 65 of them in `0.15.2`), the README and both translations
+  link the LinkedIn post and article alongside dev.to and Medium, and
+  [ADOPTION.md](docs/ADOPTION.md) carries the pending 2026-12-15 measurement
+  checklist instead of a forecast.
 
 ## 0.15.2 - 2026-12-07
 

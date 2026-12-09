@@ -65,6 +65,41 @@ not adoption: no invitation has been sent, no external person has installed
 0.15.2, and no independent audit exists. Only the follow-up measurements below
 may change those numbers, and only for something that actually happened.
 
+## Next measurement - 2026-12-15 (pending)
+
+The next scheduled point is **2026-12-15**, one week after the 0.15.2 release
+and inside the article-publication window. It is **not yet due** as of
+2026-12-09, so no number is recorded here.
+
+Checklist, in the same order as the reproducible commands:
+
+1. `gh api repos/eyadstein/leaklens/traffic/views` — last 14 days, count and
+   uniques.
+2. `gh api repos/eyadstein/leaklens/traffic/clones` — last 14 days, count and
+   uniques.
+3. `gh api repos/eyadstein/leaklens/traffic/popular/referrers` — record every
+   referrer; expect `eyadstein.github.io` and the article hosts if anything
+   moved.
+4. `gh api repos/eyadstein/leaklens/traffic/popular/paths` — does traffic now
+   reach `docs/FIRST_RUN.md` or the demo, or is it still `/pulls`?
+5. `pypistats recent leaklens-ml` (or `https://pypistats.org/api/packages/leaklens-ml/recent`)
+   — day / week / month. A `429` is "unavailable", not zero.
+6. `gh api repos/eyadstein/leaklens` — stars, forks, watchers.
+7. `gh issue list --state all --search 'created:>=2026-12-07'` and
+   `gh pr list --state all --search 'created:>=2026-12-07'` — did any outside
+   person open anything?
+8. Article analytics for dev.to / Medium / LinkedIn — only if the platform
+   actually exposes views to the author. Otherwise mark `UNAVAILABLE`.
+
+Record for each row: window, source, timestamp, and whether the number is a
+view, a unique visitor, a download, a clone, or a user. Those are different
+things and must not be collapsed. Compare like windows: 14 days against 14 days,
+never 14 against 30.
+
+Failure modes to avoid when the numbers arrive: treating a download spike as
+users, treating a star as usage, treating a referrer click as a conversion, and
+reporting a flat line as a failed campaign when the article was never measured.
+
 ## First-run audit
 
 Observed, from the repository:
