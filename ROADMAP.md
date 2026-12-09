@@ -123,9 +123,26 @@ Work that is merged, tested, and (unless marked unreleased) present in `0.15.2`.
 - **Documentation synchronization (Phase 44).** One canonical roadmap, detector
   count clarified against the generated contract, and the adoption measurement
   prepared. No code behaviour changes.
-- **Adoption measurement, due 2026-12-15.** The 0.15.2 release and the article
-  publications fall inside the window. Checklist and pending state in
-  [docs/ADOPTION.md](docs/ADOPTION.md).
+- **Security strategy is project-owned again (Phase 45).**
+  [docs/ARTIFACT_SECURITY_STRATEGY.md](docs/ARTIFACT_SECURITY_STRATEGY.md) was
+  rewritten to describe LeakLens's own artifacts, threat model, trust boundaries
+  and hardening milestones, and to separate implemented, documented, planned and
+  unimplemented controls. It no longer depends on an external hardening tool.
+  CodeQL is at 0 open alerts (read 2026-12-09).
+- **AI artifact compatibility is decided, not widened (Phase 45).** The
+  `scikit-learn<1.10` cap stays because the checked-in artifact is pinned to the
+  minor that fitted it and 1.10 removed the constructor the benchmark uses.
+  Regeneration was verified byte-identical on the matching minor, and the exact
+  future recipe (`l1_ratio=1.0`) was verified to produce identical coefficients.
+  Provenance is documented in
+  [docs/AI_INTELLIGENCE.md](docs/AI_INTELLIGENCE.md#artifact-provenance-and-compatibility).
+- **Branch protection is enforced (Phase 45).** `main` requires a pull request,
+  admin enforcement, no force pushes and no deletions, with the existing required
+  checks kept. Evidence and any remaining owner step are recorded with the phase.
+- **Adoption measurement, due 2026-12-15 (PENDING).** The 0.15.2 release and the
+  article publications fall inside the window. Procedure, record format and
+  comparison rules are in [docs/ADOPTION.md](docs/ADOPTION.md); no result is
+  recorded before the run.
 - **PR #658 review** (`feat(data): support gzip and zip compressed CSV input`).
   Head `f3e77f3`, `CHANGES_REQUESTED`, unchanged as of 2026-12-09. Not merged.
 
@@ -163,8 +180,14 @@ call.
 - Fix onboarding problems that are actually observed, not imagined.
 - Improve error explanations and runnable examples.
 - Make the documentation discoverable from the repository and the site.
+- **Satisfied for the CI path (2026-12-09):** [docs/CI_LEAKAGE_TUTORIAL.md](docs/CI_LEAKAGE_TUTORIAL.md)
+  starts from a failing `target_leakage` run and ends at a passing one, using
+  only released `0.15.2` behaviour. Every command was reproduced in a clean
+  virtual environment; the page is linked from the README, the first-run guide,
+  the generated site and both translations.
 - **Done when:** a tutorial starts from a failing CI run and ends at a passing
-  one, and a new user completes it without maintainer help.
+  one, and a new user completes it without maintainer help. (The tutorial half is
+  done; whether a new user completes it unaided still needs a human trial.)
 
 ### R4 — Adoption and community
 

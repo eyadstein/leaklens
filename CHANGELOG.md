@@ -46,6 +46,35 @@
   detector are unaffected; the cap restores the reproducible environment the
   checked-in model artifact was fitted and verified in. Raising it needs a
   regenerated artifact, not just a wider range. A meta test asserts the cap.
+- **The artifact security strategy is project-owned and states what is actually
+  enforced.** [docs/ARTIFACT_SECURITY_STRATEGY.md](docs/ARTIFACT_SECURITY_STRATEGY.md)
+  was rewritten around LeakLens's own artifacts, a T1–T12 threat model, the five
+  trust boundaries, the serialized-artifact policy and the M-S0–M-S7 hardening
+  milestones. It separates implemented controls from documented operational
+  requirements, planned work and known gaps, keeps the CodeQL disposition record
+  with the current state (0 open alerts, read 2026-12-09), and depends on no
+  external hardening tool. No runtime behaviour changes.
+- **A CI tutorial starts from a failing run and ends at a passing one.**
+  [docs/CI_LEAKAGE_TUTORIAL.md](docs/CI_LEAKAGE_TUTORIAL.md) builds a small
+  dataset with a leaked post-outcome column, shows the `65/100` high finding and
+  exit `1`, explains the finding, fixes the ETL, and reaches `100/100` and exit
+  `0`. The workflow file and every command were reproduced against the published
+  `leaklens-ml==0.15.2` in a clean virtual environment; the page is linked from
+  the README, the first-run guide, the generated site and both translations.
+- **The 2026-12-15 adoption measurement is a procedure, not a forecast.**
+  [docs/ADOPTION.md](docs/ADOPTION.md) now records the exact source commands, a
+  mandatory `kind` per row (view, unique visitor, clone, download, referral,
+  install, audit, feedback), the rule that only like windows may be compared,
+  and the conclusions that cannot be drawn. The section stays `PENDING` until
+  the run happens; downloads are never presented as users, and unavailable
+  sources are marked `UNAVAILABLE`, not zero.
+- **AI model provenance and the 1.10 compatibility boundary are documented.**
+  [docs/AI_INTELLIGENCE.md](docs/AI_INTELLIGENCE.md#artifact-provenance-and-compatibility)
+  records the artifact digest, the regeneration command, the verified
+  byte-identical rebuild on the matching scikit-learn minor, why the `<1.10` cap
+  stays, and the exact coordinated change required to widen it later. Narrowing
+  or widening the range without regenerating the artifact would break the
+  recorded provenance; the opt-in AI layer stays additive and non-authoritative.
 
 ## 0.15.2 - 2026-12-07
 

@@ -65,40 +65,80 @@ not adoption: no invitation has been sent, no external person has installed
 0.15.2, and no independent audit exists. Only the follow-up measurements below
 may change those numbers, and only for something that actually happened.
 
-## Next measurement - 2026-12-15 (pending)
+## Next measurement - 2026-12-15 (PENDING)
 
 The next scheduled point is **2026-12-15**, one week after the 0.15.2 release
 and inside the article-publication window. It is **not yet due** as of
-2026-12-09, so no number is recorded here.
+2026-12-09, so this section records a procedure, not a result. Mark it `PENDING`
+until the run actually happens; do not fill in a number in advance.
 
-Checklist, in the same order as the reproducible commands:
+### Procedure (runs once, unchanged on the day)
 
-1. `gh api repos/eyadstein/leaklens/traffic/views` — last 14 days, count and
-   uniques.
-2. `gh api repos/eyadstein/leaklens/traffic/clones` — last 14 days, count and
-   uniques.
-3. `gh api repos/eyadstein/leaklens/traffic/popular/referrers` — record every
-   referrer; expect `eyadstein.github.io` and the article hosts if anything
-   moved.
-4. `gh api repos/eyadstein/leaklens/traffic/popular/paths` — does traffic now
-   reach `docs/FIRST_RUN.md` or the demo, or is it still `/pulls`?
-5. `pypistats recent leaklens-ml` (or `https://pypistats.org/api/packages/leaklens-ml/recent`)
-   — day / week / month. A `429` is "unavailable", not zero.
-6. `gh api repos/eyadstein/leaklens` — stars, forks, watchers.
-7. `gh issue list --state all --search 'created:>=2026-12-07'` and
+1. Record the measurement timestamp in UTC and the exact window each source
+   covers. GitHub traffic is a rolling 14 days; PyPI/pypistats are day/week/month
+   and are not aligned to the GitHub window.
+2. `gh api repos/eyadstein/leaklens/traffic/views` — 14 days, count and uniques.
+3. `gh api repos/eyadstein/leaklens/traffic/clones` — 14 days, count and uniques.
+4. `gh api repos/eyadstein/leaklens/traffic/popular/referrers` — every referrer,
+   including `eyadstein.github.io` and article hosts.
+5. `gh api repos/eyadstein/leaklens/traffic/popular/paths` — does traffic reach
+   `docs/FIRST_RUN.md`, the tutorial or the demo, or is it still `/pulls`?
+6. `gh api repos/eyadstein/leaklens` — stars, forks, watchers, open issues.
+7. `https://pypistats.org/api/packages/leaklens-ml/recent` — day / week / month.
+   A `429` is `UNAVAILABLE`, not zero.
+8. `gh issue list --state all --search 'created:>=2026-12-07'` and
    `gh pr list --state all --search 'created:>=2026-12-07'` — did any outside
-   person open anything?
-8. Article analytics for dev.to / Medium / LinkedIn — only if the platform
-   actually exposes views to the author. Otherwise mark `UNAVAILABLE`.
+   person open anything? This is the closest available proxy for independent
+   use, and it is still not proof of an install.
+9. Article analytics for dev.to / Medium / LinkedIn — only if the platform shows
+   views to the author. Otherwise mark `UNAVAILABLE`; do not infer views from
+   likes or shares.
+10. Search for a public, independent mention that links to the repository or
+    quotes a finding. Record the URL if one exists; record "none found" if not.
 
-Record for each row: window, source, timestamp, and whether the number is a
-view, a unique visitor, a download, a clone, or a user. Those are different
-things and must not be collapsed. Compare like windows: 14 days against 14 days,
-never 14 against 30.
+### Record format
 
-Failure modes to avoid when the numbers arrive: treating a download spike as
-users, treating a star as usage, treating a referrer click as a conversion, and
-reporting a flat line as a failed campaign when the article was never measured.
+One row per metric. The `kind` column is mandatory because these values are not
+interchangeable.
+
+| Metric | Window | Source | Value | Timestamp (UTC) | kind | Limitation |
+|---|---|---|---:|---|---|---|
+| Repository views | 14 days | `traffic/views` | | | view | Includes bots and the maintainer |
+| Unique repository visitors | 14 days | `traffic/views` | | | unique visitor | Not a person; shared IPs collapse |
+| Clones | 14 days | `traffic/clones` | | | clone | CI and automation dominate |
+| Unique cloners | 14 days | `traffic/clones` | | | unique cloner | Not a developer |
+| PyPI downloads | day/week/month | pypistats | | | download | Mirrors and automation included |
+| External referrers | 14 days | `traffic/popular/referrers` | | | referral | A click, not a conversion |
+| Confirmed independent installs | — | no source | `UNAVAILABLE` | | install | Cannot be measured from public data |
+| Confirmed independent audits | — | no source | `UNAVAILABLE` | | audit | Requires a user to report one |
+| Actual user feedback | — | issues/discussions | | | feedback | Absence is not zero usage |
+
+### Comparison rules
+
+- Compare like windows only: 14 days against 14 days, month against month.
+- Compare against the dated baseline above, not against a moving memory of it.
+- State the delta and the window in the same sentence. A count without a window
+  is not a measurement.
+- If a source was unavailable at either endpoint, mark the comparison
+  `UNVERIFIED` rather than computing a delta across a gap.
+
+### Conclusions that cannot be drawn
+
+- Downloads are not users, and a download spike is not adoption.
+- Stars and forks are not usage; forks include PR branches.
+- A referrer click is not a conversion.
+- A flat line is not a failed campaign when an article was never measured or a
+  source was unavailable.
+- No independent audit or testimonial may be claimed unless a real one is
+  recorded with a URL.
+
+## First-run tutorial (added after the December baseline)
+
+The "no tutorial that starts from a failing CI run" gap in the first-run audit
+below is now closed by [CI_LEAKAGE_TUTORIAL.md](CI_LEAKAGE_TUTORIAL.md). Its
+commands were reproduced against the published `0.15.2`, not read from the
+docs. The gap stays recorded here rather than being rewritten, so the history of
+the audit remains visible.
 
 ## First-run audit
 
@@ -127,10 +167,11 @@ Gaps that a new user meets before they meet the product, re-checked on
 2. ~~There is no single page that says which detector to use for which
    artifact.~~ **Closed.** The docs site carries a "Which audit should I run?"
    section that maps artifact to command.
-3. **Open.** The generated site has no tutorial that starts from a failing CI run
+3. ~~**Open.** The generated site has no tutorial that starts from a failing CI run
    and ends at a passing one, which is the workflow the exit code is designed
-   for. It stays open until someone asks for it or a test session gets stuck
-   there.
+   for.~~ **Closed.** [CI_LEAKAGE_TUTORIAL.md](CI_LEAKAGE_TUTORIAL.md) walks from a
+   red `target_leakage` run to a green one using only released `0.15.2`
+   behaviour; every command was reproduced in a clean virtual environment.
 
 ## Discovery audit
 
