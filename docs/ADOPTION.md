@@ -21,12 +21,17 @@ contributors, and a seeded backlog is not demand.
 | Open issues | 441 | A deliberately seeded backlog, not requests. | Demand, or a healthy triage state. |
 | Closed issues | 163 | The backlog is being worked. | That outside users filed them. |
 | `good first issue` / `help wanted` / `enhancement` / `bug` | 125 / 365 / 380 / 7 | Contribution paths exist at scale. | That they are all actionable today. |
-| PyPI releases | 15 (`0.4.0` → `0.15.1`) | Fast iteration; `0.15.1` uploaded 2026-12-05. | Stability. |
+| PyPI releases | 13 (`0.4.0` → `0.14.0`) | Fast iteration; `0.15.0`–`0.15.2` were uploaded 2026-12-05/07, after this snapshot. | Stability. |
 | PyPI downloads, last day / week / month | 11 / 141 / 610 | Some automated installs plus a few humans. | 610 unique users. |
 | GitHub views, last 14 days | 459 / 19 unique | Near-zero organic discovery. | A funnel. |
 | GitHub clones, last 14 days | 1,755 / 234 unique | CI and bots clone far more than people. | 234 interested developers. |
 | Top referrers | `github.com` 80, `typst.app` 5 | Almost no external referrer. | Any community traction. |
 | Top paths | repo root 151, `/pulls` 55, `/commits/main` 28 | Visitors arrive from PR activity. | A documentation funnel. |
+
+The release count and latest version in this table were corrected on 2026-12-09
+from the PyPI JSON API, which lists 13 versions with files on 2026-11-25
+(`0.4.0` → `0.14.0`). The row previously said 15 through `0.15.1`, but `0.15.1`
+was uploaded 2026-12-05, after the snapshot date.
 
 ## Observation 2026-12-01 (after the launch announcement)
 
@@ -46,7 +51,7 @@ the repository's own audience, not the campaign.
 | Views, 14 days | 459 / 19 unique | 336 / 21 unique | the window rolled forward |
 | Clones, 14 days | 1,755 / 234 unique | 1,580 / 200 unique | CI and bots dominate |
 | Referrers | `github.com` 80, `typst.app` 5 | `github.com` 60, `eyadstein.github.io` 1 | one click from the project site |
-| PyPI, last day / week / month | 11 / 141 / 610 | unavailable (HTTP 429) | re-read with `FOLLOWUP_7_DAYS.md` |
+| PyPI, last day / week / month | 11 / 141 / 610 | unavailable (HTTP 429) | re-read in the 2026-12-15 measurement below |
 
 Open PRs: one, from an outside contributor (`ci(release): validate citation
 release date`, #652). No merged outside contribution yet.
