@@ -20,6 +20,7 @@
 - [Why leakage matters](#why-leakage-matters)
 - [Quick start](#quick-start)
 - [See it catch a leak](#see-it-catch-a-leak)
+- [CI tutorial: a red run and a green run](docs/CI_LEAKAGE_TUTORIAL.md)
 - [Articles and learning resources](#articles-and-learning-resources)
 - [What it detects](#what-it-detects)
 - [Architecture](#architecture)
@@ -85,7 +86,9 @@ No leakage found.
 ```
 
 A longer walk-through, including common mistakes, what the tool cannot tell you,
-and how to report a defect, is in [docs/FIRST_RUN.md](docs/FIRST_RUN.md).
+and how to report a defect, is in [docs/FIRST_RUN.md](docs/FIRST_RUN.md). To see
+the exit-code contract in a CI job, from a failing run to a passing one, follow
+[docs/CI_LEAKAGE_TUTORIAL.md](docs/CI_LEAKAGE_TUTORIAL.md).
 
 On your own data, run `leaklens your_dataset.csv --target your_label`; add `--test your_test.csv` for a held-out split and `--time your_date_column` for temporal checks. CSV, TSV, JSON and JSONL read out of the box; Parquet and Feather need `pyarrow` (`.[parquet]`/`.[feather]`) and Excel needs `openpyxl` (`.[excel]`).
 

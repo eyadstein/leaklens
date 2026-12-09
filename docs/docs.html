@@ -70,6 +70,7 @@
           <li><a href="#install">Install</a></li>
           <li><a href="#quickstart">Quickstart</a></li>
           <li><a href="https://github.com/eyadstein/leaklens/blob/main/docs/FIRST_RUN.md" rel="noopener">First run guide</a></li>
+          <li><a href="https://github.com/eyadstein/leaklens/blob/main/docs/CI_LEAKAGE_TUTORIAL.md" rel="noopener">CI tutorial</a></li>
           <li><a href="#detections">Detections</a></li>
         </ul>
         <h2>Usage</h2>
@@ -335,6 +336,7 @@ leaklens --scan . --sarif leaklens.sarif</code></pre>
         <section id="ci" data-doc-section>
           <h2>CI and pre-commit</h2>
           <p>LeakLens is designed to fail a build on a confirmed leak. Add the scan to any workflow; SARIF uploads to GitHub code scanning when you also pass <code>--sarif</code>.</p>
+          <p>New to this? <a href="https://github.com/eyadstein/leaklens/blob/main/docs/CI_LEAKAGE_TUTORIAL.md" rel="noopener">The CI tutorial</a> starts from a failing run and ends at a passing one.</p>
           <div class="docs-code">
             <div class="docs-code-bar"><span>GitHub Actions</span><button class="copy-button" type="button" data-copy="- uses: actions/checkout@v7&#10;- uses: actions/setup-python@v6&#10;  with:&#10;    python-version: &quot;3.12&quot;&#10;- run: pip install leaklens-ml&#10;- run: leaklens --scan src/ --explain&#10;- run: leaklens train.csv --target label --fail-under 80">Copy</button></div>
             <pre><code>- uses: actions/checkout@v7
@@ -551,6 +553,7 @@ python -m leaklens.public_api</code></pre>
           <li><a href="docs.html#install">Install</a></li>
           <li><a href="docs.html#quickstart">Quickstart</a></li>
           <li><a href="https://github.com/eyadstein/leaklens/blob/main/docs/FIRST_RUN.md" rel="noopener">First run guide</a></li>
+          <li><a href="https://github.com/eyadstein/leaklens/blob/main/docs/CI_LEAKAGE_TUTORIAL.md" rel="noopener">CI tutorial</a></li>
           <li><a href="docs.html#cli">CLI reference</a></li>
           <li><a href="docs.html#api">API &amp; UI</a></li>
         </ul>

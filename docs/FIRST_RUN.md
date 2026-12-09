@@ -150,3 +150,11 @@ private data; a few synthetic rows with the same column names are enough.
 
 - Issues: <https://github.com/eyadstein/leaklens/issues>
 - Security: `SECURITY.md` in the repository
+
+## 9. Put it in CI
+
+The exit code is the CI contract: `0` passes, `1` fails on a high finding or a
+score below `--fail-under`, and `2` means the command itself is broken. A
+step-by-step walkthrough that starts from a failing pipeline and ends at a
+passing one, with the workflow file and every command reproduced against
+`0.15.2`, is in [CI_LEAKAGE_TUTORIAL.md](CI_LEAKAGE_TUTORIAL.md).
