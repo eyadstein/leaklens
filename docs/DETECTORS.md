@@ -8,7 +8,7 @@ LeakLens emits 66 deterministic finding kinds. Each entry records the detector s
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [`target_leakage`](#target_leakage) | dataset | high | yes | - | tabular | `target_leakage` | `target copied into a feature` | 0.13.0 |
 | [`id_like`](#id_like) | dataset | medium | yes | - | tabular | `id_like` | `identifier column` | 0.13.0 |
-| [`target_composition`](#target_composition) | dataset | high | yes | - | tabular | `target_composition` | `target reconstructed from two features` | 0.13.0 |
+| [`target_composition`](#target_composition) | dataset | high | yes | - | tabular | `target_composition` | `target reconstructed from two features` | unreleased |
 | [`categorical_target_leakage`](#categorical_target_leakage) | dataset | high | yes | - | tabular | `categorical_target_leakage` | `high-cardinality categorical target encoding` | 0.13.0 |
 | [`group_missing`](#group_missing) | dataset | low | yes | - | tabular | `group_missing` | no benchmark case - Only triggered for a missing --group column; covered by CLI/API option tests, not the numeric data benchmark. | 0.13.0 |
 | [`group_leakage_risk`](#group_leakage_risk) | dataset | medium | yes | - | tabular | `group_leakage_risk` | `entity repeated across rows` | 0.13.0 |
@@ -124,7 +124,7 @@ Drop identifier columns; they let models memorize rows instead of learning patte
 - Modalities: tabular
 - Advice key: `target_composition`
 - Benchmark case: `target reconstructed from two features`
-- Introduced: 0.13.0
+- Introduced: unreleased
 - Anchor: `#target_composition`
 
 Two features reproduce the target arithmetically. If either column is recorded after the outcome, drop it; if both are genuinely known before prediction, the target is deterministic and a model cannot be evaluated on it. Suppress the finding with a reason once you have confirmed which case applies.

@@ -200,3 +200,70 @@ def test_infinite_target_values_do_not_create_a_finding():
     target[:5] = np.inf
     df = frame(a=rng.uniform(0, 10, 120), b=rng.uniform(0, 10, 120), target=target)
     assert target_composition_leaks(df, "target") == []
+
+
+def test_float32_exact_composition_is_high():
+    rng = np.random.default_rng(41)
+    a = rng.uniform(0, 10, 300).astype("float32")
+    b = rng.uniform(0, 10, 300).astype("float32")
+    df = frame(a=a, b=b, target=(a + b).astype("float64"))
+    findings = target_composition_leaks(df, "target")
+    assert [f.severity for f in findings] == ["high"]
+
+
+def test_tiny_medium_tolerance_is_not_reported_as_zero_percent():
+    rng = np.random.default_rng(43)
+    a, b = rng.uniform(0, 10, 300), rng.uniform(0, 10, 300)
+    df = frame(a=a, b=b, target=a + b + 1e-7)
+    findings = target_composition_leaks(df, "target")
+    assert [f.severity for f in findings] == ["medium"]
+    assert "within 0.0%" not in findings[0].detail
+
+
+def test_float64_offset_beyond_the_tolerance_is_not_reported():
+    rng = np.random.default_rng(45)
+    a, b = rng.integers(0, 100, 400), rng.integers(0, 100, 400)
+    df = frame(a=a, b=b, target=a + b + 20)
+    assert target_composition_leaks(df, "target") == []
+
+
+def test_duplicated_column_names_do_not_crash():
+    rng = np.random.default_rng(47)
+    a = rng.integers(0, 100, 200)
+    both = pd.DataFrame(np.column_stack([a, a]), columns=["x", "x"])
+    both["target"] = a + a
+    assert target_composition_leaks(both, "x") == []
+    assert target_composition_leaks(both, "target") == []
+
+
+def test_one_outlier_cannot_inflate_the_tolerance():
+    rng = np.random.default_rng(51)
+    n = 2000
+    a, b = rng.uniform(0, 100, n), rng.uniform(0, 100, n)
+    target = rng.uniform(0, 200, n)
+    df = frame(a=a, b=b, target=target)
+    assert target_composition_leaks(df, "target") == []
+    inflated = target.copy()
+    inflated[0] = 1e12
+    assert target_composition_leaks(frame(a=a, b=b, target=inflated), "target") == []
+
+
+def test_partial_reconstruction_reports_the_row_count():
+    rng = np.random.default_rng(55)
+    n = 2000
+    a, b = rng.uniform(0, 10, n), rng.uniform(0, 10, n)
+    target = a + b
+    target[7] += 100  # one corrected row
+    findings = target_composition_leaks(frame(a=a, b=b, target=target), "target")
+    assert [f.severity for f in findings] == ["high"]
+    assert "1999 of 2000 rows" in findings[0].detail
+    assert "1999/2000 rows within tolerance" in findings[0].evidence[0].observed
+
+
+def test_target_rounded_to_one_decimal_is_medium():
+    rng = np.random.default_rng(53)
+    a, b = rng.uniform(1, 100, 400), rng.uniform(1, 100, 400)
+    df = frame(a=a, b=b, target=np.round(a / b, 1))
+    findings = target_composition_leaks(df, "target")
+    assert [f.severity for f in findings] == ["medium"]
+    assert "0.1 grid" in findings[0].evidence[0].observed

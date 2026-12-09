@@ -132,6 +132,7 @@ DETECTORS: tuple[Detector, ...] = (
         "high",
         "target_composition",
         "target reconstructed from two features",
+        introduced="unreleased",
     ),
     _entry(
         "categorical_target_leakage",

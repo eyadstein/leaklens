@@ -9,11 +9,12 @@
   for `+`, `-`, `*` and `/` and reports an exact match as `high` and a match
   inside rounding (or 2% of the target's interquartile range) as `medium`.
   Detection is bounded to 32 candidate columns, 20 000 sampled rows and six
-  expressions per pair. Three-term combinations, weighted sums and learned
-  expressions are deliberately out of scope: they cannot be separated from a
-  strong regression fit by a deterministic rule, so they stay a documented
-  gap rather than a guess. `high` because an exact reconstruction is a
-  number, not a correlation; if both columns are genuinely known before the
+  expressions per pair. Three-term combinations, weighted sums, expressions
+  that reuse one column twice (`2 * a`, `a * a`) and learned expressions are
+  deliberately out of scope: they cannot be separated from a strong regression
+  fit by a deterministic rule, so they stay a documented gap rather than a
+  guess. `high` because an exact reconstruction is a number, not a
+  correlation; if both columns are genuinely known before the
   outcome the target is deterministic and the finding is suppressed with a
   reason.
 - **An unreadable nbformat 3 worksheet is a parse error, not a clean scan.**

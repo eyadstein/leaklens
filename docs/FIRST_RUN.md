@@ -123,10 +123,14 @@ A target that is arithmetic over its features is reported by
 reproduces it (`cnt = casual + registered`). What it does **not** cover:
 
 - three or more columns (`total = a + b + c`),
-- weighted sums (`revenue = 3 * price + tax`), learned expressions and
-  non-linear formulas,
+- weighted sums (`revenue = 3 * price + tax`), expressions that reuse one
+  column twice (`double = 2 * amount`, `squared = x * x`), learned expressions
+  and non-linear formulas,
 - counts reconstructed from categorical columns, or from a column that is
-  itself derived from the target.
+  itself derived from the target,
+- a composition outside the first 32 numeric columns of a wide frame, or one
+  whose residual exceeds the tolerance (more than 2% of the target's
+  interquartile range, and not simple rounding on a 1/0.1/0.01/0.001 grid).
 
 Those stay statistical guesses, 100/100 on such a dataset means "nothing this
 tool knows how to check fired", and that is the main reason a full score is not

@@ -538,14 +538,19 @@ def target_composition_leaks(
     what a target derived from features looks like: ``cnt = casual +
     registered`` in the Bike Sharing dataset. A pair that is legitimate because
     both columns are known before the outcome is reported too, so the finding
-    says "reproduces", not "leaks". Weighted sums, three-column combinations
-    and learned expressions are deliberately out of scope: they cannot be told
+    says "reproduces", not "leaks". Weighted sums, three-column combinations,
+    expressions that reuse one column twice (``target = 2*a`` or ``a*a``) and
+    learned expressions are deliberately out of scope: they cannot be told
     apart from a strong regression fit without claiming more than a
     cross-validated score can prove. Bounded to 32 candidate columns, a
     20,000-row sample and six expressions per pair, so the cost stays linear in
     rows and quadratic in the column cap.
     """
-    if target not in df.columns or df[target].dtype.kind not in "biuf":
+    target_series = df[target] if target in df.columns else None
+    if (
+        not isinstance(target_series, pd.Series)
+        or target_series.dtype.kind not in "biuf"
+    ):
         return []
     d = df[df[target].notna()]
     if len(d) > max_rows:
@@ -558,6 +563,8 @@ def target_composition_leaks(
         if column == target:
             continue
         series = d[column]
+        if not isinstance(series, pd.Series):
+            continue
         if series.dtype.kind not in "biuf" or series.nunique(dropna=True) < 2:
             continue
         candidates.append(column)
@@ -568,8 +575,21 @@ def target_composition_leaks(
     finite = t_all[np.isfinite(t_all)]
     if len(finite) < min_rows:
         return []
-    exact_tol = 1e-9 * max(1.0, float(np.abs(finite).max()))
-    integral = bool(np.all(np.abs(finite - np.round(finite)) <= exact_tol))
+    exact_tol = 1e-12 * max(1.0, float(np.abs(finite).max()))
+    # float32 columns carry ~1e-7 relative rounding, so the float64 tolerance
+    # would demote an exact float32 composition to medium, which no gate fails.
+    if any(str(d[c].dtype).lower() == "float32" for c in [target, *candidates]):
+        exact_tol = 1e-6 * max(1.0, float(np.abs(finite).max()))
+    # A target recorded on a 1, 0.1, 0.01 or 0.001 grid: a residual below half a
+    # grid unit is rounding, not a different value. The 2%-of-IQR tier alone
+    # misses a coarsely rounded ratio whose IQR is small.
+    half_step = None
+    with np.errstate(over="ignore", invalid="ignore"):
+        for digits in range(4):
+            scale = 10.0**digits
+            if np.all(np.abs(finite * scale - np.round(finite * scale)) <= 1e-6):
+                half_step = 0.5 / scale
+                break
     out = []
     for index, first in enumerate(candidates):
         a_all = _floats(d[first])
@@ -589,17 +609,19 @@ def target_composition_leaks(
                 residual = np.abs(t - values)
                 worst = float(residual.max())
                 rows = len(t)
-                if float((residual <= exact_tol).mean()) >= 0.999:
+                within = int((residual <= exact_tol).sum())
+                if within / rows >= 0.999:
                     severity = "high"
                     detail = (
                         f"target is reproduced by {first} {symbol} {second} on "
-                        f"{rows} rows (max residual {worst:.3g}); the target may "
-                        "be derived from these features"
+                        f"{within} of {rows} rows (max residual {worst:.3g}); the "
+                        "target may be derived from these features"
                     )
                     observed = (
+                        f"{within}/{rows} rows within tolerance; "
                         f"max |target - ({first} {symbol} {second})| = {worst:.3g}"
                     )
-                elif integral and worst < 0.5:
+                elif half_step is not None and worst <= half_step:
                     severity = "medium"
                     detail = (
                         f"target is reproduced by {first} {symbol} {second} to "
@@ -607,14 +629,14 @@ def target_composition_leaks(
                     )
                     observed = (
                         f"max |target - ({first} {symbol} {second})| = {worst:.3g}, "
-                        "integer target"
+                        f"target on a {2 * half_step:g} grid"
                     )
                 elif spread > 0 and worst <= 0.02 * spread:
                     severity = "medium"
                     detail = (
                         f"target is reproduced by {first} {symbol} {second} to "
-                        f"within {worst / spread:.1%} of its interquartile range "
-                        f"on {rows} rows"
+                        f"within {worst / spread * 100:.3g}% of its interquartile "
+                        f"range on {rows} rows"
                     )
                     observed = (
                         f"max |target - ({first} {symbol} {second})| = {worst:.3g} "
