@@ -183,6 +183,43 @@ Metrics can vary slightly between scikit-learn releases because a refit is not b
 [AI_PERFORMANCE.md](AI_PERFORMANCE.md) records CPU latency and memory on the holdout and on a
 representative project scan.
 
+## Artifact provenance and compatibility
+
+The shipped weights live in `leaklens/ai/model.json`, a plain JSON artifact
+(`leaklens-ai-artifact-1`). It records an `artifact_digest` over the canonical
+payload, plus the `corpus_digest`, the `feature_catalogue_digest`, the model
+version and the scikit-learn version that fitted it. On load, every one of those
+checks must pass; a mismatch raises `ArtifactError` with a reason and the runtime
+fits the frozen candidate in memory instead. The file is read under a 64 KiB cap
+and is never unpickled.
+
+Regenerate it from the repository root:
+
+```sh
+python -m leaklens.ai.artifact
+# wrote .../leaklens/ai/model.json (20422 bytes, sha256:41ba54a6...)
+```
+
+The corpus, the feature catalogue and the frozen candidate are fixed in code, and
+`_RANDOM_STATE = 0`, so the artifact is deterministic: regenerating it on the
+matching scikit-learn minor reproduced the committed file byte for byte
+(20,422 bytes, 0 differing bytes). Do not hand-edit coefficient numbers; a
+changed model is a regeneration, a new digest and a re-run of
+`python -m leaklens.bench_ai`.
+
+`pyproject.toml` declares `scikit-learn>=1.3,<1.10` on purpose. scikit-learn 1.10
+removed `LogisticRegression(penalty=...)`, which the benchmark's L1 candidate
+passes, and the artifact is pinned to the minor that produced it. Under an
+unsupported 1.10 environment the artifact is refused, the AI path is unavailable,
+and the CLI prints `AI analysis unavailable; deterministic results are
+unchanged` without touching findings, severity or exit code. Widening the range
+is a coordinated change: use the equivalent `l1_ratio=1.0` constructor (verified
+to produce identical coefficients on 1.9 and 1.10), raise the floor to the
+release that honours it, regenerate the artifact on the new target, and re-run
+the AI suite and benchmark across the whole Python matrix. The reasoning and the
+control-status matrix are in
+[ARTIFACT_SECURITY_STRATEGY.md](ARTIFACT_SECURITY_STRATEGY.md#9-model-artifact-provenance-and-regeneration).
+
 ## Confidence semantics
 
 Every hypothesis now carries a machine-readable `confidence_basis` so the number is never
