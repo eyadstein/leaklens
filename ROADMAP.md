@@ -214,7 +214,7 @@ Deliberately out of scope now, with the reason. These are not bugs.
 ## 5. Out of scope
 
 LeakLens will not become any of these. Each refusal has a reason in
-[FUTURE_VISION.md §7](docs/FUTURE_VISION.md#7-product-boundaries-what-leaklens-will-not-become).
+[FUTURE_VISION.md section 7](docs/FUTURE_VISION.md#7-product-boundaries-what-leaklens-will-not-become).
 
 - An experiment tracker, training framework or model server.
 - A general SAST or secrets scanner.
