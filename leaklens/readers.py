@@ -7,6 +7,7 @@ import importlib.util
 import io
 import os
 import zipfile
+import zlib
 
 import pandas as pd
 
@@ -92,6 +93,81 @@ def _suffix(source, name) -> str:
     return ext
 
 
+def _sniff(source) -> bytes:
+    """First four bytes of a path or buffer, leaving the buffer where it was."""
+    if isinstance(source, (str, os.PathLike)):
+        try:
+            with open(source, "rb") as fh:
+                return fh.read(4)
+        except OSError:
+            return b""  # let the normal reader report a missing file
+    if hasattr(source, "getvalue"):
+        return source.getvalue()[:4]
+    position = source.tell()
+    head = source.read(4)
+    source.seek(position)
+    return head
+
+
+def _pick_zip_entry(archive, name):
+    """Return the one data file in a ZIP, ignoring junk like __MACOSX and README."""
+    files = [
+        entry
+        for entry in archive.namelist()
+        if not entry.endswith("/")
+        and not entry.startswith("__MACOSX/")
+        and not os.path.basename(entry).startswith(".")
+    ]
+    if len(files) > 1:
+        tabular = (".csv", ".tsv", ".json", ".jsonl", ".ndjson")
+        files = [entry for entry in files if entry.lower().endswith(tabular)]
+    if len(files) != 1:
+        raise ValueError(
+            f"{name}: expected one data file inside the ZIP, found {len(files)}"
+        )
+    return files[0]
+
+
+def _unpack(source, name):
+    """Decompress gzip or ZIP data.
+
+    Returns (bytes, inner file name), or None when the data is not compressed.
+    The type comes from the first bytes, not the file name. An .xlsx is a ZIP
+    too, so it is left alone.
+    """
+    label = name or (source if isinstance(source, (str, os.PathLike)) else "upload")
+    head = _sniff(source)
+    is_gzip = head[:2] == b"\x1f\x8b"
+    is_zip = head[:2] == b"PK" and not str(label).lower().endswith(".xlsx")
+    if not (is_gzip or is_zip):
+        return None
+    if isinstance(source, (str, os.PathLike)):
+        with open(source, "rb") as fh:
+            raw = fh.read()
+    elif hasattr(source, "getvalue"):
+        raw = source.getvalue()
+    else:
+        source.seek(0)
+        raw = source.read()
+    limit = MAX_CONTAINER_UNCOMPRESSED_BYTES + 1
+    try:
+        if is_gzip:
+            with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+                data = gz.read(limit)
+            inner = (
+                str(label)[:-3] if str(label).lower().endswith(".gz") else str(label)
+            )
+        else:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                inner = _pick_zip_entry(archive, label)
+                data = archive.open(inner).read(limit)
+    except (zipfile.BadZipFile, OSError, EOFError, zlib.error, RuntimeError) as exc:
+        raise ValueError(f"cannot read compressed file {label}: {exc}") from None
+    if len(data) > MAX_CONTAINER_UNCOMPRESSED_BYTES:
+        raise DatasetLimitError(f"archive too large (>256 MiB decompressed): {label}")
+    return data, inner
+
+
 def _header_line(source, name=None):
     """First line of a text dataset, un-gzipping one layer when present."""
     ext = _suffix(source, name)
@@ -150,6 +226,13 @@ def duplicate_header_positions(source, name=None, sheet=None):
     column named ``a.1``.  Reading the raw header is the only reliable check.
     Formats with inherently unique keys, and undecodable headers, return ``{}``.
     """
+    try:
+        packed = _unpack(source, name)
+    except ValueError:
+        return {}
+    if packed:
+        data, name = packed
+        source = io.BytesIO(data)
     ext = _suffix(source, name)
     inner = ext.removesuffix(".gz")
     labels = None
@@ -332,6 +415,12 @@ def read_dataset(source, name=None, max_rows=None, sheet=None):
         else getattr(source, "name", "upload") or "upload"
     )
     _check_stream_zip_and_gzip(source, display_name)
+    packed = _unpack(source, name or display_name)
+    if packed:
+        # Read the decompressed bytes as if they had been uploaded under the
+        # inner file name, so .tsv, .json and so on still pick their reader.
+        data, inner_name = packed
+        return read_dataset(io.BytesIO(data), inner_name, max_rows, sheet)
     if inner in {".jsonl", ".ndjson"}:
         try:
             if max_rows is None:

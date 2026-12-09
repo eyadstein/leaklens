@@ -32,6 +32,12 @@ Changes in the `0.15.2` patch release. Release notes are in
 [docs/releases/0.15.2.md](docs/releases/0.15.2.md). It carries the fixes merged
 since `0.15.1`.
 
+- **gzip and ZIP compressed CSV input.** `data.csv.gz` and `data.zip` now read
+  from the API and Streamlit UI as well as from disk, `.tsv.zip` uses the tab
+  separator, and a ZIP may hold one data file next to `__MACOSX` or README
+  files. gzip is detected from the file contents, not the name. An archive with
+  several data files, none, or a broken one exits 2 with a one-line message. The
+  256 MiB decompression cap and the row limit still apply.
 - **A repeated publish is a no-op, not a failure.** Creating a GitHub release
   after a manual tag publish used to rebuild the same version and fail on the
   immutable PyPI upload. The release workflow now classifies the index first:
