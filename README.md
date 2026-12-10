@@ -328,7 +328,7 @@ leaklens --scan . --intelligence --graph-out evidence.mmd
 | Code | Meaning |
 |---|---|
 | `0` | The audit ran and the gate passed. |
-| `1` | The audit ran and the gate failed: a non-diagnostic high-severity finding, a trust score below `--fail-under`, or `--fail-on-new` with a new non-diagnostic finding. Diagnostic findings never fail it. `splits` and `images` use `1` for an overlap finding; `text` and `dl` use it only with `--fail-on-findings`. |
+| `1` | The audit ran and the gate failed: a non-diagnostic high-severity finding, a trust score below `--fail-under`, or `--fail-on-new` with a new non-diagnostic finding. Diagnostic findings never fail it. `splits` and `images` use `1` for an overlap finding or, with `--fail-under`, a trust score below it; `text` and `dl` use it only with `--fail-on-findings`. |
 | `2` | The command could not run: bad arguments, a missing/unreadable/malformed input, an invalid config or baseline, a resource limit, an unwritable report path, or a missing optional extra. |
 | `130` | Interrupted with Ctrl+C. |
 

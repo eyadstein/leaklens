@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`leaklens images` and `leaklens splits` accept `--fail-under N`.** The
+  two commands already printed a trust score but rejected the flag that gates
+  on it, so a CI job that wanted the threshold had to parse `--json`. They
+  still exit 1 on any finding and now also exit 1 when the score is below N,
+  as the main command does. A value outside 0-100 exits 2, `splits` still exits
+  2 when no audit could run, and without the flag the exit codes, the printed
+  score and the JSON payload are unchanged. Every finding these commands emit
+  today is `high`, so the score only falls below 100 together with a finding.
 - **A target rebuilt from two features is now reported as
   `target_composition`.** The Bike Sharing dataset is the classic case:
   `cnt = casual + registered`, so a model shown `casual` and `registered` is
