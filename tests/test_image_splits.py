@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 
 import pytest
 
 from leaklens import cli, image_splits
+from leaklens.leakage import Finding
 from leaklens.report_schema import REPORT_SCHEMA_URL
 
 
@@ -561,3 +563,92 @@ def test_cli_splits_missing_pyyaml_is_a_usage_error(tmp_path, monkeypatch):
         cli.main(["splits", str(tmp_path)])
 
     assert excinfo.value.code == 2
+
+
+def _coco_pair(root, *, overlap):
+    _write(root / "images" / "train" / "a.jpg", b"same")
+    _write(root / "images" / "val" / "b.jpg", b"same" if overlap else b"other")
+    _coco(root, "train", ["train/a.jpg"])
+    _coco(root, "val", ["val/b.jpg"])
+
+
+@pytest.mark.parametrize(
+    ("overlap", "fail_under", "code"),
+    [
+        (False, None, 0),
+        (False, "100", 0),  # a clean audit scores 100, at the threshold
+        (True, None, 1),
+        (True, "70", 1),  # the overlap scores 65, below the threshold
+        (True, "65", 1),  # at or above the threshold the finding still exits 1
+        (True, "0", 1),
+    ],
+)
+def test_cli_splits_fail_under_adds_to_the_finding_gate(
+    tmp_path, overlap, fail_under, code
+):
+    _coco_pair(tmp_path, overlap=overlap)
+    argv = ["splits", str(tmp_path)]
+    if fail_under is not None:
+        argv += ["--fail-under", fail_under]
+    assert cli.main(argv) == code
+
+
+@pytest.mark.parametrize(("fail_under", "code"), [("90", 1), ("80", 0), ("70", 0)])
+def test_cli_splits_fail_under_compares_the_printed_score(
+    tmp_path, capsys, monkeypatch, fail_under, code
+):
+    # Every split finding is high and already exits 1, so today the score only
+    # drops below 100 together with a finding. Pinning it tests the gate alone.
+    _coco_pair(tmp_path, overlap=False)
+    monkeypatch.setattr(image_splits, "score", lambda findings: 80)
+    argv = ["splits", str(tmp_path), "--json", "--fail-under", fail_under]
+    assert cli.main(argv) == code
+    assert json.loads(capsys.readouterr().out)["trust_score"] == 80
+
+
+def test_cli_splits_fail_under_keeps_exit_one_for_a_medium_diagnostic(
+    tmp_path, capsys, monkeypatch
+):
+    # A diagnostic does not lower the score, so 100 is not below 100; the
+    # existing exit on any finding still fails the run.
+    _coco_pair(tmp_path, overlap=False)
+    audit_splits = image_splits.audit_splits
+
+    def with_diagnostic(*args, **kwargs):
+        audit = audit_splits(*args, **kwargs)
+        note = Finding("medium", "image_split_overlap", "*", "note", diagnostic=True)
+        return replace(audit, findings=[*audit.findings, note])
+
+    monkeypatch.setattr(image_splits, "audit_splits", with_diagnostic)
+    argv = ["splits", str(tmp_path), "--json", "--fail-under", "100"]
+    assert cli.main(argv) == 1
+    assert json.loads(capsys.readouterr().out)["trust_score"] == 100
+
+
+def test_cli_splits_no_audit_exit_two_wins_over_fail_under(
+    tmp_path, capsys, monkeypatch
+):
+    # The pinned score is below the threshold, so the gate would fail the run
+    # if it were checked before the no-audit exit.
+    monkeypatch.setattr(image_splits, "score", lambda findings: 80)
+    assert cli.main(["splits", str(tmp_path), "--fail-under", "90"]) == 2
+    assert "No audit could run" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("fmt", [[], ["--json"]])
+def test_cli_splits_fail_under_leaves_the_output_unchanged(tmp_path, capsys, fmt):
+    _coco_pair(tmp_path, overlap=True)
+    argv = ["splits", str(tmp_path), *fmt]
+    cli.main(argv)
+    without = capsys.readouterr().out
+    cli.main([*argv, "--fail-under", "90"])
+    assert capsys.readouterr().out == without
+
+
+@pytest.mark.parametrize("value", ["-1", "100.5", "nan"])
+def test_cli_splits_fail_under_outside_0_to_100_exits_two(tmp_path, capsys, value):
+    _coco_pair(tmp_path, overlap=False)
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["splits", str(tmp_path), "--fail-under", value])
+    assert excinfo.value.code == 2
+    assert "--fail-under must be between 0 and 100" in capsys.readouterr().err
