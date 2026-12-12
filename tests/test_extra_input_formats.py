@@ -71,14 +71,20 @@ def test_feather_input_supported(tmp_path, capsys):
     assert '"trust_score"' in capsys.readouterr().out
 
 
-def test_unknown_suffix_falls_back_to_csv(tmp_path, capsys):
+def test_unknown_suffix_is_an_actionable_error(tmp_path, capsys):
+    # Until Phase 48 an unknown suffix silently fell back to CSV, so a typo or
+    # a binary file produced a confident-looking audit of the wrong parse.
     df = pd.DataFrame({"x": [0, 1, 0, 1], "y": [0, 1, 0, 1]})
     path = tmp_path / "extensionless"
     df.to_csv(path, index=False)
 
-    assert read_dataset(path).equals(df)
-    assert main([str(path), "--target", "y", "--json"]) == 0
-    assert '"trust_score"' in capsys.readouterr().out
+    with pytest.raises(ValueError, match="unsupported dataset format"):
+        read_dataset(path)
+
+    assert main([str(path), "--target", "y"]) == 2
+    err = capsys.readouterr().err
+    assert "unsupported dataset format" in err
+    assert ".csv" in err
 
 
 def test_missing_optional_dependency_is_actionable(tmp_path, monkeypatch, capsys):

@@ -78,6 +78,35 @@ def _minor(version: object) -> str:
     return ".".join(str(version).split(".")[:2])
 
 
+# The frozen artifact is verified on scikit-learn 1.9. 1.10 removed the
+# ``penalty`` argument the AI layer still passes, so the supported range is
+# explicit here as well as in pyproject.toml.
+MIN_LIBRARY_MINOR = 3
+MAX_LIBRARY_MINOR = 10  # exclusive
+
+
+def library_supported(version: object | None = None) -> bool:
+    parts = str(library_version() if version is None else version).split(".")
+    try:
+        major, minor = int(parts[0]), int(parts[1])
+    except (IndexError, ValueError):
+        return False
+    return major == 1 and MIN_LIBRARY_MINOR <= minor < MAX_LIBRARY_MINOR
+
+
+def library_support_problem(version: object | None = None) -> str | None:
+    """A clear, actionable reason the AI layer cannot run here, or ``None``."""
+    if library_supported(version):
+        return None
+    found = str(library_version() if version is None else version)
+    return (
+        "LeakLens AI needs scikit-learn>=1.3,<1.10, but this environment has "
+        f"{found}. Install a supported version with: "
+        'pip install "scikit-learn>=1.3,<1.10". '
+        "The deterministic scanner and dataset checks are unaffected."
+    )
+
+
 def _require(condition: bool, message: str) -> None:
     if not condition:
         raise ArtifactError(message)

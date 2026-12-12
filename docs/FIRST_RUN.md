@@ -11,7 +11,8 @@ python -m pip install --upgrade leaklens-ml
 
 Python 3.10 or newer. No optional extras are needed for CSV, TSV, JSON, JSONL or
 the Python/notebook scanner. Parquet, Feather, Excel, SQL, images and the apps
-are opt-in extras.
+are opt-in extras. A dataset suffix outside the supported list, or no suffix, is
+refused with an error naming the supported formats instead of being read as CSV.
 
 ## 2. Check the install
 
@@ -154,7 +155,10 @@ private data; a few synthetic rows with the same column names are enough.
 ## 9. Put it in CI
 
 The exit code is the CI contract: `0` passes, `1` fails on a high finding or a
-score below `--fail-under`, and `2` means the command itself is broken. A
-step-by-step walkthrough that starts from a failing pipeline and ends at a
+score below `--fail-under`, and `2` means the command itself is broken. An
+explicit `--scan` file that is not Python, notebook or SQL source is such a
+broken command (`2`), and a folder with no source files scans nothing: the text
+output says no source files were scanned instead of printing a clean audit.
+Step-by-step walkthrough that starts from a failing pipeline and ends at a
 passing one, with the workflow file and every command reproduced against
 `0.15.2`, is in [CI_LEAKAGE_TUTORIAL.md](CI_LEAKAGE_TUTORIAL.md).
