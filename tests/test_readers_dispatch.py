@@ -46,6 +46,13 @@ def test_compressed_inner_suffix_still_dispatches(tmp_path):
     assert read_dataset(path).equals(pd.DataFrame({"x": [0], "y": [1]}))
 
 
+def test_gzip_without_inner_format_is_refused(tmp_path):
+    path = tmp_path / "data.gz"
+    path.write_bytes(gzip.compress(b"x,y\n0,0\n"))
+    with pytest.raises(UnsupportedFormatError, match=r"data\.csv\.gz"):
+        read_dataset(path)
+
+
 def test_misleading_extension_reports_the_parse_error(tmp_path):
     # A .csv name selects the CSV parser; malformed CSV raises pandas' own
     # error instead of falling through to another format.
