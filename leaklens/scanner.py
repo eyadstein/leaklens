@@ -1337,7 +1337,7 @@ def _scan_core(
 def scan_file(path) -> list[Finding]:
     p = Path(path)
     txt = p.read_text(encoding="utf-8", errors="ignore")
-    if p.suffix != ".ipynb":
+    if p.suffix.lower() != ".ipynb":
         return scan_source(txt, str(p))
     try:
         nb = json.loads(txt)
@@ -1443,7 +1443,7 @@ def scan_targets(path, *, sql=None) -> list[Path]:
     return [
         f
         for f in sorted(p.rglob("*"))
-        if f.suffix in suffixes
+        if f.suffix.lower() in suffixes
         and f.is_file()
         and contained(base, f.resolve())
         and not (SKIP & set(f.parts))
@@ -1460,7 +1460,7 @@ def scan_path(path, *, sql=None, target=None) -> list[Finding]:
     files = scan_targets(path, sql=sql)
     out = []
     for f in files:
-        if f.suffix == ".sql":
+        if f.suffix.lower() == ".sql":
             from .sqlscan import scan_sql_file
 
             out += scan_sql_file(f, settings=sql, target=target)
