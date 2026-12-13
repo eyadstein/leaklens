@@ -1375,6 +1375,14 @@ def main(argv=None) -> int:
     p.add_argument(
         "--fail-under", type=float, help="exit with code 1 if trust score is below N"
     )
+    p.add_argument(
+        "--fail-on-empty-scan",
+        action="store_true",
+        help=(
+            "opt in: exit 1 when --scan reads no source files, so a mistyped "
+            "path cannot pass CI as a clean audit"
+        ),
+    )
     a = p.parse_args(argv)
     try:
         cfg = load_config(a.config)
@@ -1417,6 +1425,8 @@ def main(argv=None) -> int:
         cfg.drift, enabled=choose(a.drift, cfg.drift.enabled, False)
     )
     scan_targets = a.scan if a.scan is not None else [str(path) for path in cfg.scan]
+    if a.fail_on_empty_scan and not scan_targets:
+        p.error("--fail-on-empty-scan needs --scan PATH (or scan = [...] in config)")
     use_graph_intelligence = choose(a.intelligence, cfg.graph_enabled, False)
     graph_baseline_path = choose(
         a.graph_baseline,
@@ -2075,6 +2085,14 @@ def main(argv=None) -> int:
     gate = _gate_failure(
         outcome, rep["trust_score"], fail_under=fail_under, fail_on_new=fail_on_new
     )
+    if a.fail_on_empty_scan and scan_targets and scanned_files == 0:
+        # Opt-in strictness: a scan that read nothing is not a clean audit. The
+        # default exit code stays 0 so existing pipelines are unchanged.
+        print(
+            "leaklens: no source files were scanned (--fail-on-empty-scan)",
+            file=sys.stderr,
+        )
+        gate = True
     if fail_on_graph_new and graph_diff is not None and graph_diff.counts["new"]:
         gate = True
     if manifest_path:

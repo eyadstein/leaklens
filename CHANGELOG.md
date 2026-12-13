@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`--fail-on-empty-scan` turns a scan that read nothing into a CI failure.**
+  A `--scan` folder with no source files already says so instead of reporting a
+  clean audit, but it still exits `0`, so a mistyped or stale path passes CI. The
+  new opt-in flag exits `1` in that case, prints
+  `leaklens: no source files were scanned (--fail-on-empty-scan)` on stderr, and
+  leaves the JSON payload valid (`scan.empty` stays `true`). Without the flag the
+  exit code, score, findings and output are unchanged. The GitHub Action exposes
+  it as the `fail-on-empty-scan` input.
 - **The optional AI layer now fails clearly on an unsupported scikit-learn.**
   scikit-learn 1.10 removed `LogisticRegression(penalty=...)`, and the AI path
   constructed that estimator eagerly, so a predictable version mismatch
