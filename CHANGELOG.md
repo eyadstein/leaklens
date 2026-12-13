@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The workspace scan refuses a dataset file instead of reading it as
+  source.** Naming `data.csv` as the scan path used to read the file as Python
+  text, find nothing and present a clean scan with one "file" done. The CLI has
+  refused that input since Phase 48; the workspace now does too, with the same
+  wording and the dataset-audit hint. Explicit `.py`, `.ipynb` and `.sql` files
+  still scan, whatever the case of the suffix.
 - **A target rebuilt from two features is now reported as
   `target_composition`.** The Bike Sharing dataset is the classic case:
   `cnt = casual + registered`, so a model shown `casual` and `registered` is

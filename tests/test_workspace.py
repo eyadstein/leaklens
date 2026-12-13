@@ -278,6 +278,27 @@ def test_empty_folder_is_rejected(tmp_path):
     assert "no .py" in response.json()["detail"]
 
 
+def test_a_dataset_file_is_not_scanned_as_source(tmp_path):
+    # Before this guard the workspace read data.csv as Python text, found
+    # nothing and presented a clean scan; the CLI already refuses it.
+    root = _project(tmp_path)
+    (root / "data.csv").write_text("a,y\n1,0\n2,1\n", encoding="utf-8")
+    client = _client(root)
+    response = client.post("/api/scans", json={"path": "data.csv"})
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert "not a Python, notebook or SQL source file" in detail
+    assert "dataset audit" in detail
+
+
+def test_an_explicit_source_file_is_still_accepted(tmp_path):
+    root = _project(tmp_path)
+    (root / "UPPER.PY").write_text("x = 1\n", encoding="utf-8")
+    client = _client(root)
+    _run(client, "clean.py")
+    _run(client, "UPPER.PY")
+
+
 def test_unknown_scan_and_finished_cancel(tmp_path):
     client = _client(_project(tmp_path))
     assert client.get("/api/scans/missing").status_code == 404
