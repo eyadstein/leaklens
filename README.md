@@ -297,7 +297,7 @@ Optional extras:
 python -m pip install "leaklens-ml[parquet,images]"
 ```
 
-`leaklens doctor` checks the interpreter, install location, entry point, core dependencies, extras and configuration validity without network access; pass `--json` for machine-readable output. An unsupported dataset suffix falls back to CSV. An optional format or engine that is not installed raises an `ImportError` naming the extra that provides it.
+`leaklens doctor` checks the interpreter, install location, entry point, core dependencies, extras and configuration validity without network access; pass `--json` for machine-readable output. A dataset suffix that names no supported format is refused with exit `2` and the supported formats listed. An optional format or engine that is not installed raises an `ImportError` naming the extra that provides it.
 
 ## Command line
 
