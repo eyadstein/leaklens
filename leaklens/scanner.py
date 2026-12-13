@@ -1417,6 +1417,12 @@ def scan_file(path) -> list[Finding]:
     ]
 
 
+# Every suffix a caller may name explicitly. ``scan_targets`` keeps ``.sql``
+# out of directory scans unless SQL is enabled, but an explicit ``.sql`` file is
+# always analyzed, so a caller validating an explicit target uses this set.
+SOURCE_SUFFIXES = frozenset({".py", ".ipynb", ".sql"})
+
+
 def scan_targets(path, *, sql=None) -> list[Path]:
     """Files ``scan_path`` would scan, in deterministic order.
 
