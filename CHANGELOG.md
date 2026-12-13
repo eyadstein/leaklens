@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- **The optional AI layer now fails clearly on an unsupported scikit-learn.**
+  scikit-learn 1.10 removed `LogisticRegression(penalty=...)`, and the AI path
+  constructed that estimator eagerly, so a predictable version mismatch
+  surfaced as `LogisticRegression.__init__() got an unexpected keyword argument
+  'penalty'`. The library entry point now raises one `RuntimeError` naming the
+  supported range (`scikit-learn>=1.3,<1.10`) and the installed version before
+  any estimator is built, and the CLI prints that message. Ordinary scanning is
+  unchanged: findings, severity and exit code are untouched, and `--ai` remains
+  opt-in. The published `0.15.2` wheel predates the dependency cap; a release is
+  required for installed metadata to enforce the range.
+- **`--scan` refuses non-source files instead of auditing them as text.**
+  `leaklens --scan data.csv` used to read the dataset as Python source and print
+  `100/100` with "No leakage found", which looked like a clean audit. An explicit
+  `--scan` file must now be `.py`, `.ipynb` or `.sql` (case-insensitive); any
+  other file exits `2` with a message that says to pass the dataset as the first
+  argument. A folder with no source files still exits `0`, but the text output
+  now says no source files were scanned instead of "No leakage found", and the
+  JSON report gains a `scan` object (`targets`, `files`, `empty`) so a consumer
+  can tell an empty run from a completed clean audit. `scan` is additive and the
+  report-1 schema documents it.
+- **An unknown or missing dataset suffix is an error, not CSV.** A file such as
+  `data.txt` or an extensionless `dataset` was silently parsed as CSV, so a typo
+  or a binary file produced a confident-looking audit of the wrong data. The
+  reader now refuses any suffix outside
+  `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`, `.feather`, `.xlsx`
+  (optionally `.gz`) and lists the supported formats; legacy `.xls` gets the
+  explicit "save it as .xlsx" hint. This is an intentional behavior change:
+  rename or convert the file, or pass a supported suffix. Uppercase suffixes and
+  compressed inner suffixes still dispatch as before. There is deliberately no
+  content sniffing for dispatch.
+
 - **A target rebuilt from two features is now reported as
   `target_composition`.** The Bike Sharing dataset is the classic case:
   `cnt = casual + registered`, so a model shown `casual` and `registered` is

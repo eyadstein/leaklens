@@ -65,7 +65,7 @@ New detectors: data → `leakage.py`, code → `scanner.py`, SQL → `sqlscan.py
 ## Non-obvious behavior
 
 - **Exit code**: CLI exits 1 if any `high` finding OR trust score `< --fail-under`; findings with `diagnostic=True` are ignored by both gates (and by `--fail-on-new`). `leaklens --scan` in CI/pre-commit relies on this.
-- **Readers**: unknown/extensionless suffix silently falls back to CSV (`readers.py`); optional formats raise `ImportError` naming the missing extra.
+- **Readers**: a suffix that names no supported format is an error (exit `2`), with no CSV fallback (`readers.py`); optional formats raise `ImportError` naming the missing extra.
 - **`.leaklens.toml`** is read from CWD (or `--config`) when present. Precedence: defaults < config < explicit CLI flags. Invalid keys/types/paths exit 2. Output paths must stay inside the config directory. `leaklens init` still refuses to overwrite without `--force`.
 - **Baselines/suppressions**: baseline entries key on the stable fingerprint; comparison statuses are `new|unchanged|changed|resolved`. Suppressions are exact-fingerprint only, require a reason, and only label findings — they never change severity/evidence/fingerprint, and suppressed findings stop counting toward `leakage.score()` and the default exit gate. `--fail-on-new` is the only opt-in new failure mode.
 - **Missingness** findings (`missingness_target_signal`, `missingness_split_shift` max `medium`; `missingness_group_signal` low) are additive, deterministic and never modify data or splits.

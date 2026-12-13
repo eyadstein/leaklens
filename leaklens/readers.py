@@ -19,6 +19,14 @@ class SheetSelectionError(ValueError):
     """Raised when ``--sheet`` names no sheet, or more than one case-insensitively."""
 
 
+class UnsupportedFormatError(ValueError):
+    """Raised when a dataset suffix names no supported format.
+
+    There is deliberately no CSV fallback: guessing turned a typo or a binary
+    file into a confident-looking audit of the wrong parse (Phase 48).
+    """
+
+
 def _match_sheet(sheet_names, requested):
     """Resolve a sheet name exactly, then case-insensitively if unambiguous."""
     if requested in sheet_names:
@@ -304,10 +312,11 @@ def _check_gzip_container(data: bytes, name: str) -> None:
 def read_dataset(source, name=None, max_rows=None, sheet=None):
     """Read a dataset from a path or an in-memory buffer, dispatching on suffix.
 
-    An unknown or missing suffix falls back to CSV, which is what the CLI has
-    always done for extensionless input. Optional formats raise ImportError
-    naming the extra that provides them instead of a bare pandas error.
-    ``sheet`` selects an Excel worksheet by name (default: the first sheet).
+    A suffix that names no supported format is an error: there is deliberately
+    no CSV fallback, because a typo or a binary file would otherwise be audited
+    as a confident-looking CSV parse. Optional formats raise ImportError naming
+    the extra that provides them instead of a bare pandas error. ``sheet``
+    selects an Excel worksheet by name (default: the first sheet).
 
     Compressed containers (ZIP/gzip, which covers xlsx) are validated
     before pandas reads them on every call path, whether or not
@@ -318,21 +327,37 @@ def read_dataset(source, name=None, max_rows=None, sheet=None):
     """
     ext = _suffix(source, name)
     inner = ext.removesuffix(".gz")
-    reader, module, extra = _FORMATS.get(ext) or _FORMATS.get(inner) or _FORMATS[".csv"]
-    if module and not _available(module):
-        raise ImportError(
-            f'{ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
-        )
-    if sheet is not None and inner != ".xlsx":
-        raise SheetSelectionError("--sheet only applies to .xlsx input")
-    read_kwargs = {"sheet": sheet} if inner == ".xlsx" and sheet is not None else {}
     display_name = name or (
         os.fspath(source)
         if isinstance(source, (str, os.PathLike))
         else getattr(source, "name", "upload") or "upload"
     )
+    chosen = ext if ext in _FORMATS else inner if inner in _FORMATS else None
+    if chosen is None:
+        if ext == ".xls":
+            raise UnsupportedFormatError(
+                "legacy Excel .xls is not supported; "
+                "save it as .xlsx (Excel: File > Save As) and retry"
+            )
+        if ext == ".gz":
+            raise UnsupportedFormatError(
+                "compressed input needs a format suffix, for example data.csv.gz"
+            )
+        shown = ext or "no file extension"
+        raise UnsupportedFormatError(
+            f"unsupported dataset format {shown}; supported: "
+            f"{', '.join(_FORMATS)} (optionally .gz); rename or convert the file"
+        )
+    reader, module, extra = _FORMATS[chosen]
+    if module and not _available(module):
+        raise ImportError(
+            f'{ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
+        )
+    if sheet is not None and chosen != ".xlsx":
+        raise SheetSelectionError("--sheet only applies to .xlsx input")
+    read_kwargs = {"sheet": sheet} if chosen == ".xlsx" and sheet is not None else {}
     _check_stream_zip_and_gzip(source, display_name)
-    if inner in {".jsonl", ".ndjson"}:
+    if chosen in {".jsonl", ".ndjson"}:
         try:
             if max_rows is None:
                 return reader(source, lines=True)
@@ -344,7 +369,7 @@ def read_dataset(source, name=None, max_rows=None, sheet=None):
         return df
     if max_rows is None:
         return reader(source, **read_kwargs)
-    effective = inner if inner in _FORMATS else ".csv"
+    effective = chosen
     if effective == ".csv":
         df = reader(source, nrows=max_rows + 1, **read_kwargs)
     elif effective == ".json":
