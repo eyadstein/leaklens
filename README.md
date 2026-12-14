@@ -94,7 +94,7 @@ On your own data, run `leaklens your_dataset.csv --target your_label`; add `--te
 
 Nothing to install yet? The [interactive demo](https://eyadstein.github.io/leaklens/demo.html) replays real scanner output in the browser. It is prerecorded and no Python runs there; the CLI is the live audit.
 
-A clean run prints `LeakLens trust score: 100/100` and exits `0`. A high-severity finding, a score below `--fail-under`, or a new finding under the opt-in `--fail-on-new` exits `1`; invalid arguments or configuration exit `2`. A `--scan` path that does not exist is invalid input, so it exits `2` instead of reporting a clean scan; so is an explicit `--scan` file that is not Python, notebook or SQL source. A folder with no source files scans nothing and says so instead of reporting a clean audit. That single contract makes the same command usable locally and in CI.
+A clean run prints `LeakLens trust score: 100/100` and exits `0`. A high-severity finding, a score below `--fail-under`, or a new finding under the opt-in `--fail-on-new` exits `1`; invalid arguments or configuration exit `2`. A `--scan` path that does not exist is invalid input, so it exits `2` instead of reporting a clean scan; so is an explicit `--scan` file that is not Python, notebook or SQL source. A folder with no source files scans nothing and says so instead of reporting a clean audit, and the opt-in `--fail-on-empty-scan` makes that case exit `1` so a mistyped CI path cannot pass. That single contract makes the same command usable locally and in CI.
 
 ## See it catch a leak
 
@@ -328,7 +328,7 @@ leaklens --scan . --intelligence --graph-out evidence.mmd
 | Code | Meaning |
 |---|---|
 | `0` | The audit ran and the gate passed. |
-| `1` | The audit ran and the gate failed: a non-diagnostic high-severity finding, a trust score below `--fail-under`, or `--fail-on-new` with a new non-diagnostic finding. Diagnostic findings never fail it. `splits` and `images` use `1` for an overlap finding; `text` and `dl` use it only with `--fail-on-findings`. |
+| `1` | The audit ran and the gate failed: a non-diagnostic high-severity finding, a trust score below `--fail-under`, `--fail-on-new` with a new non-diagnostic finding, or `--fail-on-empty-scan` on a `--scan` run that read no source files. Diagnostic findings never fail it. `splits` and `images` use `1` for an overlap finding; `text` and `dl` use it only with `--fail-on-findings`. |
 | `2` | The command could not run: bad arguments, a missing/unreadable/malformed input, an invalid config or baseline, a resource limit, an unwritable report path, or a missing optional extra. |
 | `130` | Interrupted with Ctrl+C. |
 
@@ -346,6 +346,7 @@ The Action installs the CLI and runs `leaklens --scan` on a file or folder. It d
 | `fail-under` | optional | unset | minimum trust score (0-100); when set, the step also fails on a score below it |
 | `baseline` | optional | unset | baseline file to compare against; findings are labelled `new`/`unchanged`/`changed`/`resolved` |
 | `fail-on-new` | optional | unset | fail when a non-diagnostic finding is new relative to `baseline` |
+| `fail-on-empty-scan` | optional | unset | fail when `--scan` reads no source files, so a mistyped path cannot pass CI |
 | `sarif` | optional | unset | path for a SARIF 2.1.0 report, for `github/codeql-action/upload-sarif` |
 
 ```yaml
