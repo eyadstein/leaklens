@@ -277,6 +277,8 @@ def test_flag_without_scan_is_a_usage_error(tmp_path, capsys):
 
 
 def test_explicit_sql_file_with_the_flag_exits_zero(tmp_path):
+    # Reading SQL needs the optional sql extra; CI's test job installs dev only.
+    pytest.importorskip("sqlglot")
     sql = tmp_path / "query.sql"
     sql.write_text("SELECT a FROM t;\n", encoding="utf-8")
     assert main(["--scan", str(sql), FLAG]) == 0
@@ -289,6 +291,7 @@ def test_sql_directory_without_sql_flag_is_empty_with_the_flag(tmp_path, capsys)
 
 
 def test_sql_directory_with_sql_flag_is_not_empty(tmp_path):
+    pytest.importorskip("sqlglot")
     (tmp_path / "query.sql").write_text("SELECT a FROM t;\n", encoding="utf-8")
     assert main(["--scan", str(tmp_path), "--sql", FLAG]) == 0
 
