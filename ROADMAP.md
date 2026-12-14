@@ -137,8 +137,11 @@ Work that is merged, tested, and (unless marked unreleased) present in `0.15.2`.
   Provenance is documented in
   [docs/AI_INTELLIGENCE.md](docs/AI_INTELLIGENCE.md#artifact-provenance-and-compatibility).
 - **Branch protection is enforced (Phase 45).** `main` requires a pull request,
-  admin enforcement, no force pushes and no deletions, with the existing required
-  checks kept. Evidence and any remaining owner step are recorded with the phase.
+  admin enforcement and no deletions, with the existing required checks kept.
+  The live settings still allow force pushes, so the "no force pushes" wording
+  this note used until 2026-12-14 was wrong; turning force pushes off is an
+  owner decision, not something this repository has done. Evidence and any
+  remaining owner step are recorded with the phase.
 - **Adoption measurement, due 2026-12-15 (PENDING).** The 0.15.2 release and the
   article publications fall inside the window. Procedure, record format and
   comparison rules are in [docs/ADOPTION.md](docs/ADOPTION.md); no result is
