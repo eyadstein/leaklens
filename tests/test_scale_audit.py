@@ -346,6 +346,21 @@ def test_conflicting_labels_across_the_split_match(tmp_path):
     assert "feature_overlap" in kinds
 
 
+def test_trailing_dot_labels_are_not_conflicts_in_scale_path(tmp_path):
+    train = _base(300, seed=11)
+    train["target"] = train["target"].map({0: "no", 1: "yes"})
+    test = train.iloc[:40].copy()
+    test["target"] = test["target"] + "."
+    train_path = _write(train, tmp_path / "train.csv")
+    test_path = _write(test, tmp_path / "test.csv")
+    result = audit_large(train_path, "target", _budget(), test_path=test_path)
+    _assert_parity(result, train, test)
+    overlap = [
+        finding for finding in result.findings if finding.kind == "feature_overlap"
+    ]
+    assert overlap and all(finding.severity == "medium" for finding in overlap)
+
+
 def test_near_duplicates_match(tmp_path):
     train = _plain(300, seed=6)
     train["cat"] = train["cat"].str.upper()
