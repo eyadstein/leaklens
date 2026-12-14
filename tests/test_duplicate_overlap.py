@@ -1,8 +1,9 @@
 """Dataset-level duplicate and near-duplicate overlap checks."""
 
 import pandas as pd
+import pytest
 
-from leaklens.leakage import feature_overlap, near_duplicate_overlap
+from leaklens.leakage import feature_overlap, near_duplicate_overlap, normalized_labels
 
 
 def _train():
@@ -26,6 +27,57 @@ def test_feature_overlap_without_conflict_is_medium():
     test = pd.DataFrame({"x": [2.0, 9.0], "city": ["Lyon", "Brest"], "y": [1, 0]})
     findings = feature_overlap(_train(), test, "y")
     assert findings and findings[0].severity == "medium"
+
+
+def test_normalized_labels_removes_only_surrounding_formatting():
+    series = pd.Series([">50K.", " >50K ", "Yes", "yes", "1", "1.0", "a.b"])
+    assert normalized_labels(series).tolist() == [
+        ">50K",
+        ">50K",
+        "Yes",
+        "yes",
+        "1",
+        "1.0",
+        "a.b",
+    ]
+
+
+def test_feature_overlap_trailing_period_is_not_a_conflict():
+    train = pd.DataFrame(
+        {"x": [1.0, 2.0], "city": ["Paris", "Lyon"], "y": [">50K", "<=50K"]}
+    )
+    test = pd.DataFrame({"x": [2.0], "city": ["Lyon"], "y": ["<=50K."]})
+    findings = feature_overlap(train, test, "y")
+    assert findings and findings[0].severity == "medium"
+    assert "different label" not in findings[0].detail
+
+
+def test_feature_overlap_trims_surrounding_whitespace():
+    train = pd.DataFrame(
+        {"x": [1.0, 2.0], "city": ["Paris", "Lyon"], "y": ["yes", "no"]}
+    )
+    test = pd.DataFrame({"x": [2.0], "city": ["Lyon"], "y": ["  no  "]})
+    findings = feature_overlap(train, test, "y")
+    assert findings and findings[0].severity == "medium"
+
+
+@pytest.mark.parametrize(
+    ("train_label", "test_label"),
+    [
+        ("Yes", "yes"),
+        ("a b", "a  b"),
+        ("1", "1.0"),
+        (">50K", ">50K!"),
+        ("a.b", "a"),
+    ],
+)
+def test_feature_overlap_keeps_genuinely_different_labels_apart(
+    train_label, test_label
+):
+    train = pd.DataFrame({"x": [2.0], "city": ["Lyon"], "y": [train_label]})
+    test = pd.DataFrame({"x": [2.0], "city": ["Lyon"], "y": [test_label]})
+    findings = feature_overlap(train, test, "y")
+    assert findings and findings[0].severity == "high"
 
 
 def test_disjoint_features_are_clean():
