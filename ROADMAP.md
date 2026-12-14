@@ -177,17 +177,20 @@ call.
 - Numeric edge cases: signed zeros, very large magnitudes, mixed dtypes.
 - Performance and memory bounds re-measured, not assumed.
 - Independent review of the rule and its limits.
-- **Validated on 2026-12-14 (internal review).** Six public-dataset audits from
-  four sources with their own licences and provenance: Bike Sharing
-  (`cnt = casual + registered`) was detected on both `day.csv` and `hour.csv`;
-  Wine Quality (red and white), Palmer Penguins and Adult stayed clean on the
-  default single-dataset audit.
-  Three constructed controls were kept separate: a copied target and a shared
-  train/test sample were detected, and a next-day target column with only
-  `r2 = 0.72` was not, which is the documented threshold. An Adult `--test` run
-  reported a high `feature_overlap` from coarse categorical collisions, which
-  manual review reads as a false positive. Results are recorded with the phase;
-  nothing here is an accuracy claim for other datasets.
+- **Validated on 2026-12-14 (internal review).** Seven audits of six public
+  dataset files from four sources with their own licences and provenance: Bike
+  Sharing (`cnt = casual + registered`) was detected on both `day.csv` and
+  `hour.csv`; Wine Quality (red and white), Palmer Penguins and Adult stayed
+  clean on the default single-dataset audit. Four constructed controls were kept
+  separate: a copied target and a shared train/test sample were detected; a
+  next-day target column was not, because the detector's cross-validated tree
+  score on it was `-0.139` (its linear `r2` is 0.72, but the detector does not
+  use linear regression), so the miss is structural rather than a threshold
+  setting. An Adult `--test` run reported a high `feature_overlap`; the overlap
+  is real but the conflicting-label evidence comes from the published test
+  file's trailing-dot labels (`>50K.` versus `>50K`), so manual review reads the
+  severity as a false positive. Results are recorded with the phase; nothing
+  here is an accuracy claim for other datasets.
 - **Done when:** the negative controls are clean, the documented limits match
   observed behaviour, and a reviewer other than the author signs off. The
   independent sign-off is still missing.
