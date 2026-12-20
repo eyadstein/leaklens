@@ -362,6 +362,38 @@ def test_archive_temp_files_are_closed_on_success_and_rejection(monkeypatch):
     assert opened and all(item.closed for item in opened)
 
 
+def test_spooled_stream_rewinds_when_raw_has_no_seekable_probe(monkeypatch):
+    class NoSeekableProbe:
+        def __init__(self, handle):
+            self._handle = handle
+
+        def __getattr__(self, name):
+            if name == "seekable":
+                raise AttributeError(name)
+            return getattr(self._handle, name)
+
+        def __enter__(self):
+            self._handle.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._handle.__exit__(*exc)
+
+    real_spooled = archive.tempfile.SpooledTemporaryFile
+    monkeypatch.setattr(
+        archive.tempfile,
+        "SpooledTemporaryFile",
+        lambda *args, **kwargs: NoSeekableProbe(real_spooled(*args, **kwargs)),
+    )
+    with open_archive(
+        io.BytesIO(gzip.compress(CSV, mtime=0)), "data.csv.gz", seekable=True
+    ) as view:
+        assert view.file.seekable()
+        assert view.file.readline() == b"a,b\n"
+        view.file.seek(0)
+        assert view.file.readline() == b"a,b\n"
+
+
 def test_scale_engine_rejects_archives_fail_closed(tmp_path):
     pytest.importorskip("pandas")
     from leaklens.scale import CancelToken, ScaleError, audit_large, describe_large

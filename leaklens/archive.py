@@ -271,8 +271,9 @@ class _BudgetStream:
 class _BufferedSource:
     """Seek-aware wrapper with peek() so detection never consumes bytes."""
 
-    def __init__(self, raw):
+    def __init__(self, raw, *, seekable_override: bool | None = None):
         self.raw = raw
+        self._seekable_override = seekable_override
         self._buf = bytearray()
         self._eof = False
         self.pos = 0
@@ -289,6 +290,8 @@ class _BufferedSource:
         return True
 
     def seekable(self):
+        if self._seekable_override is not None:
+            return self._seekable_override
         fn = getattr(self.raw, "seekable", None)
         try:
             return bool(fn()) if fn is not None else False
@@ -432,7 +435,10 @@ def _ensure_seekable(
         return stream
     if hasattr(stream, "seekable") and stream.seekable():
         return _BufferedSource(stream)
-    return _BufferedSource(_spool(stream, limits, stats, stack, max_bytes=max_bytes))
+    return _BufferedSource(
+        _spool(stream, limits, stats, stack, max_bytes=max_bytes),
+        seekable_override=True,
+    )
 
 
 def _precheck_eocd(
@@ -698,7 +704,7 @@ def open_archive(
                         stack,
                         max_bytes=limits.max_uncompressed_bytes,
                     )
-                    current = _BufferedSource(spooled)
+                    current = _BufferedSource(spooled, seekable_override=True)
                 size = _source_size(current)
                 if size is not None and size > limits.max_source_bytes:
                     raise DatasetLimitError(
@@ -731,7 +737,7 @@ def open_archive(
                         stack,
                         max_bytes=limits.max_uncompressed_bytes,
                     )
-                    current = _BufferedSource(spooled)
+                    current = _BufferedSource(spooled, seekable_override=True)
                 current.seek(0)
                 is_zip = zipfile.is_zipfile(current)
                 current.seek(0)
@@ -795,7 +801,8 @@ def open_archive(
                     stats,
                     stack,
                     max_bytes=limits.max_uncompressed_bytes,
-                )
+                ),
+                seekable_override=True,
             )
         if current.seekable():
             current.seek(0)
