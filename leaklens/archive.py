@@ -37,6 +37,14 @@ TABULAR_SUFFIXES = (
     ".xlsx",
 )
 _JUNK_BASENAMES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
+_ZIP64_LOCATOR_SIG = b"PK\x06\x07"
+_ZIP64_END_SIG = b"PK\x06\x06"
+_ZIP64_LOCATOR_SIZE = 20
+_ZIP64_END_SIZE = 56
+_CENTRAL_ENTRY_SIZE = 46
+_CENTRAL_BYTES_PER_MEMBER = 4096
+# Suffixes whose reader would misparse JSON; content wins over these names.
+_JSON_INCOMPATIBLE_SUFFIXES = frozenset({"", ".csv", ".tsv", ".zip", ".gz"})
 
 
 class DatasetLimitError(ValueError):
@@ -441,27 +449,130 @@ def _ensure_seekable(
     )
 
 
-def _precheck_eocd(
-    stream: _BufferedSource, limits: ArchiveLimits, display: str
-) -> None:
-    """Reject a huge declared ZIP entry count before zipfile allocates it."""
-    stream.seek(0, io.SEEK_END)
-    size = stream.tell()
-    stream.seek(max(0, size - 65557))
-    tail = stream.read(65557)
-    stream.seek(0)
+def _read_classic_eocd(
+    stream: _BufferedSource, size: int
+) -> tuple[int, tuple[int, ...]] | None:
+    """Locate the end-of-central-directory record exactly as zipfile does."""
+    window = min(size, 65557)
+    stream.seek(size - window)
+    tail = stream.read(window)
     pos = tail.rfind(b"PK\x05\x06")
     if pos < 0 or len(tail) - pos < 22:
+        return None
+    # disk, cd disk, entries on disk, total entries, cd size, cd offset, comment
+    fields = struct.unpack_from("<4H2LH", tail, pos + 4)
+    return size - window + pos, fields
+
+
+def _read_zip64_eocd(
+    stream: _BufferedSource, size: int, eocd_at: int, display: str
+) -> tuple[int, int, int] | None:
+    """Return ZIP64 (entries, directory size, directory end), or None if absent."""
+    locator_at = eocd_at - _ZIP64_LOCATOR_SIZE
+    if locator_at < 0:
+        return None
+    stream.seek(locator_at)
+    locator = stream.read(_ZIP64_LOCATOR_SIZE)
+    if len(locator) != _ZIP64_LOCATOR_SIZE or locator[:4] != _ZIP64_LOCATOR_SIG:
+        return None
+    reloff = struct.unpack_from("<Q", locator, 8)[0]
+    if reloff + _ZIP64_END_SIZE > size:
+        raise ArchiveFormatError(
+            f"{display}: malformed ZIP64 end-of-central-directory metadata"
+        )
+    stream.seek(reloff)
+    record = stream.read(_ZIP64_END_SIZE)
+    if len(record) != _ZIP64_END_SIZE or record[:4] != _ZIP64_END_SIG:
+        raise ArchiveFormatError(
+            f"{display}: malformed ZIP64 end-of-central-directory metadata"
+        )
+    entries = struct.unpack_from("<Q", record, 32)[0]
+    cd_size = struct.unpack_from("<Q", record, 40)[0]
+    cd_offset = struct.unpack_from("<Q", record, 48)[0]
+    if cd_offset + cd_size != reloff:
+        raise ArchiveFormatError(
+            f"{display}: malformed ZIP64 end-of-central-directory metadata"
+        )
+    return entries, cd_size, reloff
+
+
+def _precheck_zip_directory(
+    stream: _BufferedSource, limits: ArchiveLimits, display: str
+) -> None:
+    """Bound the central directory before zipfile builds one ZipInfo per entry.
+
+    The declared entry count is not trusted: ZIP64 sentinels (``0xFFFF`` /
+    ``0xFFFFFFFF``) and a forged size let a small archive hide tens of
+    thousands of members, and ``zipfile`` walks the declared directory size
+    ignoring the count.  So the directory headers are counted under the member
+    cap first, and the bytes ``zipfile`` will read are bounded too.
+    """
+    size = _source_size(stream)
+    if size is None:
         return
-    try:
-        total_entries = struct.unpack_from("<H", tail, pos + 10)[0]
-    except struct.error:  # pragma: no cover - defensive
+    found = _read_classic_eocd(stream, size)
+    if found is None:
+        stream.seek(0)
         return
-    if total_entries != 0xFFFF and total_entries > limits.max_members:
+    eocd_at, fields = found
+    entries: int | None = fields[3]
+    cd_size = fields[4]
+    cd_offset = fields[5]
+    cd_end = eocd_at
+    if entries == 0xFFFF or cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+        zip64 = _read_zip64_eocd(stream, size, eocd_at, display)
+        if zip64 is not None:
+            entries, cd_size, cd_end = zip64
+        elif cd_size == 0xFFFFFFFF or cd_offset == 0xFFFFFFFF:
+            raise ArchiveFormatError(
+                f"{display}: malformed ZIP64 end-of-central-directory metadata"
+            )
+        else:
+            # A literal 0xFFFF count is legal without a ZIP64 record; the
+            # header scan below is authoritative either way.
+            entries = None
+    if entries is not None and entries > limits.max_members:
         raise DatasetLimitError(
-            f"{display}: archive has {total_entries} entries, more than "
+            f"{display}: archive has {entries} entries, more than "
             f"{limits.max_members} members (too many archive entries)"
         )
+    directory_cap = max(4 * MIB, limits.max_members * _CENTRAL_BYTES_PER_MEMBER)
+    if cd_size > directory_cap:
+        raise DatasetLimitError(
+            f"{display}: ZIP central directory is {cd_size} bytes, more than "
+            f"{directory_cap} (too many archive entries)"
+        )
+    cd_start = cd_end - cd_size
+    if cd_start < 0:
+        raise ArchiveFormatError(f"{display}: malformed ZIP central directory metadata")
+    stream.seek(cd_start)
+    remaining = cd_size
+    count = 0
+    while remaining:
+        if remaining < _CENTRAL_ENTRY_SIZE:
+            raise ArchiveFormatError(
+                f"{display}: malformed ZIP central directory entry"
+            )
+        header = stream.read(_CENTRAL_ENTRY_SIZE)
+        if len(header) != _CENTRAL_ENTRY_SIZE or header[:4] != b"PK\x01\x02":
+            raise ArchiveFormatError(
+                f"{display}: malformed ZIP central directory entry"
+            )
+        name_len, extra_len, comment_len = struct.unpack_from("<HHH", header, 28)
+        entry_size = _CENTRAL_ENTRY_SIZE + name_len + extra_len + comment_len
+        if entry_size > remaining:
+            raise ArchiveFormatError(
+                f"{display}: malformed ZIP central directory entry"
+            )
+        stream.seek(entry_size - _CENTRAL_ENTRY_SIZE, io.SEEK_CUR)
+        remaining -= entry_size
+        count += 1
+        if count > limits.max_members:
+            raise DatasetLimitError(
+                f"{display}: archive has more than {limits.max_members} "
+                "members (too many archive entries)"
+            )
+    stream.seek(0)
 
 
 def _check_zip_structure(
@@ -538,7 +649,7 @@ def _open_zip_file(
     stack: ExitStack,
 ) -> zipfile.ZipFile:
     stream.seek(0)
-    _precheck_eocd(stream, limits, display)
+    _precheck_zip_directory(stream, limits, display)
     try:
         zf = zipfile.ZipFile(stream, "r")
     except (zipfile.BadZipFile, OSError, EOFError, ValueError, RuntimeError) as exc:
@@ -655,6 +766,19 @@ def _source_size(stream: _BufferedSource) -> int | None:
         return size
     except (OSError, ValueError):
         return None
+
+
+def _looks_like_json(stream: _BufferedSource) -> bool:
+    """True when the leaf starts like a JSON object or array, not CSV text."""
+    head = stream.peek(64)
+    if head.startswith(b"\xef\xbb\xbf"):
+        head = head[3:]
+    head = head.lstrip()
+    if head[:1] not in (b"{", b"["):
+        return False
+    rest = head[1:].lstrip()
+    first = rest[:1]
+    return first in (b"", b'"', b"{", b"[", b"}", b"]", b"-") or first.isdigit()
 
 
 @contextmanager
@@ -792,6 +916,12 @@ def open_archive(
                 name = member_name
             depth += 1
 
+        if suffix(name) in _JSON_INCOMPATIBLE_SUFFIXES and _looks_like_json(current):
+            raise ArchiveFormatError(
+                f"{display}: content is JSON but the filename {name!r} "
+                f"declares {suffix(name) or 'no extension'}; rename it to match "
+                "its content"
+            )
         stats.layers = depth
         if seekable and not current.seekable():
             current = _BufferedSource(

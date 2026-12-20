@@ -6,6 +6,7 @@ import asyncio
 import gzip
 import io
 import stat
+import struct
 import time
 import tracemalloc
 import types
@@ -642,3 +643,121 @@ def test_workspace_rejects_renamed_archive_before_parsing(tmp_path):
         "/api/datasets", json={"path": "package.csv", "target": "y"}
     )
     assert start_zip.status_code == 415
+
+
+def _eocd_offset(data: bytes) -> int:
+    pos = data.rfind(b"PK\x05\x06")
+    assert pos >= 0
+    return pos
+
+
+def _patch_eocd_entries(data: bytes, total: int) -> bytes:
+    out = bytearray(data)
+    pos = _eocd_offset(data)
+    out[pos + 10 : pos + 12] = total.to_bytes(2, "little")
+    return bytes(out)
+
+
+def _with_zip64_directory(data: bytes, *, cd_size=None) -> bytes:
+    """Rewrite a small ZIP's end records in ZIP64 form, optionally forged."""
+    pos = _eocd_offset(data)
+    eocd = data[pos : pos + 22]
+    entries = struct.unpack_from("<H", eocd, 10)[0]
+    declared_size = struct.unpack_from("<L", eocd, 12)[0]
+    cd_offset = struct.unpack_from("<L", eocd, 16)[0]
+    size = declared_size if cd_size is None else cd_size
+    reloff = pos
+    record = struct.pack(
+        "<4sQ2H2L4Q",
+        b"PK\x06\x06",
+        44,
+        45,
+        45,
+        0,
+        0,
+        entries,
+        entries,
+        size,
+        cd_offset,
+    )
+    locator = struct.pack("<4sLQL", b"PK\x06\x07", 0, reloff, 1)
+    new_eocd = bytearray(eocd)
+    struct.pack_into("<H", new_eocd, 10, 0xFFFF)
+    struct.pack_into("<L", new_eocd, 12, 0xFFFFFFFF)
+    struct.pack_into("<L", new_eocd, 16, 0xFFFFFFFF)
+    return data[:pos] + record + locator + bytes(new_eocd)
+
+
+_NON_TABULAR = [("a.txt", b"x"), ("b.txt", b"y"), ("c.txt", b"z")]
+
+
+def test_zip64_sentinel_cannot_bypass_member_cap():
+    payload = _zip([("data.csv", CSV), *_NON_TABULAR])
+    forged = _patch_eocd_entries(payload, 0xFFFF)
+    with pytest.raises(DatasetLimitError, match="members"):
+        validate_archive(io.BytesIO(forged), "data.zip", ArchiveLimits(max_members=3))
+    assert (
+        validate_archive(
+            io.BytesIO(forged), "data.zip", ArchiveLimits(max_members=4)
+        ).member_count
+        == 4
+    )
+
+
+def test_zip64_directory_metadata_respects_member_cap():
+    payload = _with_zip64_directory(_zip([("data.csv", CSV), *_NON_TABULAR]))
+    with pytest.raises(DatasetLimitError, match="members"):
+        validate_archive(io.BytesIO(payload), "data.zip", ArchiveLimits(max_members=3))
+    assert (
+        validate_archive(
+            io.BytesIO(payload), "data.zip", ArchiveLimits(max_members=4)
+        ).member_count
+        == 4
+    )
+
+
+def test_malformed_zip64_metadata_rejected():
+    payload = _with_zip64_directory(_zip([("data.csv", CSV)]), cd_size=0xFFFFFF)
+    with pytest.raises(ArchiveFormatError):
+        validate_archive(io.BytesIO(payload), "data.zip")
+
+    sentinel = bytearray(_zip([("data.csv", CSV)]))
+    pos = _eocd_offset(sentinel)
+    struct.pack_into("<L", sentinel, pos + 12, 0xFFFFFFFF)
+    with pytest.raises(ArchiveFormatError):
+        validate_archive(io.BytesIO(bytes(sentinel)), "data.zip")
+
+
+def test_malformed_central_directory_rejected():
+    payload = bytearray(_zip([("data.csv", CSV)]))
+    pos = _eocd_offset(payload)
+    struct.pack_into("<L", payload, pos + 12, 4)  # shorter than one header
+    with pytest.raises(ArchiveFormatError):
+        validate_archive(io.BytesIO(bytes(payload)), "data.zip")
+
+
+def test_ordinary_zip_still_reads_after_directory_precheck():
+    payload = _zip([("data.csv", CSV)])
+    assert validate_archive(io.BytesIO(payload), "data.zip").member_count == 1
+    df = read_dataset(io.BytesIO(payload), "data.zip")
+    assert df.to_dict("list") == {"a": [1, 3], "b": [2, 4]}
+
+
+def test_renamed_json_is_rejected_instead_of_parsed_as_csv():
+    records = b'[{"a":1,"b":2},{"a":3,"b":4}]'
+    for name in ("data.zip", "data.json.zip", "data.csv"):
+        with pytest.raises(ArchiveFormatError, match="JSON"):
+            read_dataset(io.BytesIO(gzip.compress(records, mtime=0)), name)
+    payload = _zip([("data.csv", records)])
+    with pytest.raises(ArchiveFormatError, match="JSON"):
+        read_dataset(io.BytesIO(payload), "data.zip")
+
+
+def test_zip_json_member_reads_and_archive_warnings_attach():
+    payload = _zip([("data.json", b'[{"a":1,"b":2},{"a":3,"b":4}]')])
+    df = read_dataset(io.BytesIO(payload), "data.zip")
+    assert df.to_dict("list") == {"a": [1, 3], "b": [2, 4]}
+
+    misnamed = read_dataset(io.BytesIO(gzip.compress(CSV, mtime=0)), "gzip_named.zip")
+    assert misnamed.to_dict("list") == {"a": [1, 3], "b": [2, 4]}
+    assert misnamed.attrs["archive_warnings"]

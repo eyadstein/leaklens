@@ -229,6 +229,14 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
             raise ImportError(
                 f'{leaf_ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
             )
+
+        def tagged(frame):
+            # The archive layer reports renamed containers; keep the note with
+            # the frame instead of printing from deep inside a reader.
+            if view.stats.warnings:
+                frame.attrs["archive_warnings"] = list(view.stats.warnings)
+            return frame
+
         read_kwargs = (
             {"sheet": sheet} if leaf_ext == ".xlsx" and sheet is not None else {}
         )
@@ -243,7 +251,7 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
         if leaf_ext in {".jsonl", ".ndjson"}:
             try:
                 if max_rows is None:
-                    return reader(view.file, lines=True)
+                    return tagged(reader(view.file, lines=True))
                 df = reader(view.file, lines=True, nrows=max_rows + 1)
             except ValueError as exc:
                 raise ValueError(f"malformed JSON Lines input: {display_name}") from exc
@@ -251,7 +259,7 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
                 raise DatasetLimitError(
                     f"too many rows (> {max_rows:,}): {display_name}"
                 )
-            return df
+            return tagged(df)
         if leaf_ext == ".xlsx":
             try:
                 df = reader(view.file, **read_kwargs)
@@ -265,9 +273,9 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
                 raise DatasetLimitError(
                     f"too many rows (> {max_rows:,}): {display_name}"
                 )
-            return df
+            return tagged(df)
         if max_rows is None:
-            return reader(view.file, **read_kwargs)
+            return tagged(reader(view.file, **read_kwargs))
         if leaf_ext == ".csv":
             df = reader(view.file, nrows=max_rows + 1, **read_kwargs)
         else:
@@ -277,4 +285,4 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
             raise DatasetLimitError(
                 f"too many rows (> {max_rows:,}): {name or 'upload'}"
             )
-        return df
+        return tagged(df)
