@@ -231,7 +231,7 @@ Deliberately out of scope now, with the reason. These are not bugs.
 | Weighted arithmetic formulas (`2*a + b`) | Same reason; a coefficient search is a model, not a detector. |
 | Learned formula detection | Requires fitting, which breaks determinism and the "no training" contract. |
 | Unbounded expression search | Violates bounded processing and makes runtime unpredictable. |
-| Unnecessary parallelization | No benchmark has demonstrated a real gain; it would add nondeterminism. |
+| Parallel scanning | A Phase 47 measurement on 8,000 synthetic Python files found about **2x** wall-clock with 8 worker processes and an identical finding multiset, but **2.9x slower** on a 115-file repository because of spawn overhead, and no user has reported scan time. If it is ever added it must be opt-in and order-stable. |
 | New dependencies without demonstrated value | The base install must stay pure-Python and offline. |
 
 ## 5. Out of scope
