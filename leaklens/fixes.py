@@ -36,7 +36,7 @@ FIXES = {
     "group_cv_missing_groups": "Pass the entity column to group-aware splitting: GroupKFold(...).split(X, y, groups=entity_ids) or cross_val_score(..., groups=entity_ids).",
     "temporal_split_shuffle": "Split time-ordered data chronologically (shuffle=False, or a time-based split) so future rows never enter the training set.",
     "notebook_out_of_order_execution": "Re-run the notebook top to bottom or use 'Restart Kernel and Run All' before trusting the scan; stale runtime state can hide or create leakage.",
-    "feature_overlap": "Deduplicate feature vectors before splitting, or split by entity. Identical features with conflicting labels let the model memorise a held-out row.",
+    "feature_overlap": "Deduplicate feature vectors before splitting, or split by entity. Identical features with conflicting labels let the model memorise a held-out row. Labels are compared after trimming surrounding whitespace and a trailing full stop; case and numeric formatting are kept, so genuinely different classes still conflict.",
     "near_duplicate_overlap": "Deduplicate or group near-identical rows before splitting; normalised duplicates inflate held-out scores and hide distribution shift.",
     "group_missing": "Pass an existing --group column, or drop the group check; a missing entity column hides group leakage.",
     "missingness_target_signal": "Investigate why the value is missing. If missingness is caused by the outcome, a labelling process or a post-outcome system, do not use the column or a missing-value indicator. Otherwise confirm the indicator is available before prediction and compare a model with and without it.",

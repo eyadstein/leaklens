@@ -52,6 +52,7 @@ except ImportError as exc:  # core-only install: name the extra, keep ImportErro
     ) from exc
 
 from . import __version__, assemble
+from .archive import ArchiveLimits
 from .audit import audit
 from .fixes import advice
 from .intelligence import (
@@ -630,7 +631,13 @@ def run_audit_job(
 ) -> dict[str, Any]:
     started = time.perf_counter()
     positions = duplicate_header_positions(
-        io.BytesIO(upload.data), upload.filename
+        io.BytesIO(upload.data),
+        upload.filename,
+        archive_limits=ArchiveLimits(
+            max_source_bytes=limits.max_bytes,
+            max_uncompressed_bytes=limits.max_uncompressed_bytes,
+            max_members=limits.max_zip_entries,
+        ),
     ).get(target)
     if positions:
         listed = ", ".join(str(index) for index in positions)

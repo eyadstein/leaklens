@@ -43,13 +43,13 @@ saw and concluded*, not that the model is good; it is unsigned by design (§5).
 
 | Input | Accepted forms | Intake control |
 |---|---|---|
-| Tabular datasets | CSV, TSV, JSON, JSON Lines, Parquet, Feather, Excel | Suffix dispatch with a CSV fallback; optional formats name their missing extra; large files use the bounded-memory engine |
+| Tabular datasets | CSV, TSV, JSON, JSON Lines, Parquet, Feather, Excel | Suffix dispatch with no CSV fallback (unknown or missing suffixes are refused); compressed inputs use the bounded archive reader; optional formats name their missing extra; large files use the bounded-memory engine |
 | Notebooks and Python source | `.ipynb`, `.py` | Parsed with `ast`/nbformat, never imported or executed |
 | SQL text | `.sql`, inline strings | Parsed only when the `[sql]` extra and `--sql` are used; SQL is never executed and no database is opened |
 | Images and declared splits | image files, COCO/YOLO/VOC manifests | Compressed-byte, side, pixel and frame budgets before decode; path containment; YAML via `safe_load` |
 | Deep-learning artifacts | safetensors, ONNX, JSON, pickle, archives | Metadata-first parsing under byte/depth caps; pickle is refused before any loader; archives are typed skips, never extracted |
 | Operator model (API only) | `.joblib` | Fixed at startup from `LEAKLENS_MODEL_PATH`; a request cannot select a model path (see §2, T4) |
-| Uploaded archives (workspace) | `.xlsx` and similar containers | `upload_guard`: rejects absolute/`..` entries, encrypted entries, >1,500 members, >24 MiB expanded; 4 MiB upload cap |
+| Uploaded archives (workspace) | `.xlsx` and similar containers | `upload_guard` + `archive.zip_summary`: rejects absolute/`..`/drive/UNC entries, symlinks, special files, encrypted entries, duplicate names, >1,500 members and >24 MiB expanded; 4 MiB upload cap |
 
 ### 1.3 What LeakLens never does
 
@@ -71,7 +71,7 @@ on; (d) the user's machine.
 
 | # | Threat | Surface | Present control | Remaining gap |
 |---|---|---|---|---|
-| T1 | Zip-slip / decompression bomb in an uploaded workbook or archive | `upload_guard`, artifact intake | Rejects absolute and `..` entries, encrypted entries, >1,500 members, >24 MiB expanded; 4 MiB upload cap; archives are typed skips in the DL audit | Only the container types that are wired to the guard are walked; a new decoder must reuse it (§6, M-S1) |
+| T1 | Zip-slip / decompression bomb in an uploaded workbook or archive | `upload_guard`, `archive`, readers, API, workspace, artifact intake | Shared `leaklens.archive` boundary rejects absolute/`..`/drive/UNC paths, symlinks, special files, encrypted entries, duplicate names, >4,096 members (1,500 in the upload guard), >24 MiB expanded for uploads (256 MiB local reads), 1,000:1 ratio above 8 MiB and nesting beyond 3 layers; 4 MiB/8 MiB upload caps and body middleware; archives are typed skips in the DL audit; streaming rejects compressed input | Only the container types wired to the boundary are walked; a new decoder must reuse `leaklens.archive`; limits are constants, not per-request options (6, M-S1) |
 | T2 | Path traversal in upload names | `upload_guard.sanitize_filename` | Strips path components and NULs, caps length | — |
 | T3 | Formula/CSV injection in exported reports | `report`, `sarif`, workspace export | Values are HTML-escaped; a test covers a malicious finding detail | A future spreadsheet export must neutralise cells beginning `= + - @` and quote per RFC 4180 before it ships |
 | T4 | Malicious serialized model (pickle/RCE) | `/predict`; artifact intake | Scan path loads no pickle. `/predict` loads only the operator-configured path at startup and returns 422 for any request-selected model; the scan of a model file never deserializes it | The operator must trust the file named by `LEAKLENS_MODEL_PATH`; it is deliberately operator input, not a request input |

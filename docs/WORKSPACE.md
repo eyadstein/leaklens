@@ -24,7 +24,9 @@ workspace root.
 ## What one source scan does
 
 1. Enumerates the same files `leaklens --scan PATH` would scan
-   (`scanner.scan_targets`), so both entry points agree on scope.
+   (`scanner.scan_targets`), so both entry points agree on scope. An explicit
+   file that is not `.py`, `.ipynb` or `.sql` is refused, as the CLI does;
+   a dataset belongs to the dataset audit above, not to a source scan.
 2. Scans them one at a time in a background thread, updating
    `done / total`, the current file, elapsed time and severity counts.
 3. On completion, builds one payload from the existing deterministic layers:
@@ -293,6 +295,13 @@ reachable; they are lost when the server restarts.
   timed-out, disk-limited or failed audit has no results endpoint payload.
 - All paths are resolved and must stay inside the workspace root; anything else
   returns 422.
+- Compressed archive inputs are refused rather than decompressed: `.gz`/`.zip`
+  suffixes and renamed gzip/ZIP content (including `.csv` files in either the
+  in-memory guard or the streaming path) return 415. Extract the dataset and
+  use a configured in-memory format instead.
+- Small dataset uploads use the shared upload guard (default formats `.csv`
+  and `.json`) with its row, column, cell and archive limits; large CSV, TSV,
+  JSON Lines and Parquet files use the streaming budget below.
 - At most 5,000 files per scan, 1 MB source previews, and the public API's
   dataset limits for small audits. Streamed audits use the `[scale]` budget
   instead: 1 GiB per file, 2 GiB combined, 25 M rows, 500 columns, 512 MiB of

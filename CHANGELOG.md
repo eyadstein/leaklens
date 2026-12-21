@@ -10,6 +10,36 @@
   leaves the JSON payload valid (`scan.empty` stays `true`). Without the flag the
   exit code, score, findings and output are unchanged. The GitHub Action exposes
   it as the `fail-on-empty-scan` input.
+- **Compressed dataset inputs go through one bounded archive reader.**
+  `read_dataset`, the CLI, `/audit` and the workspace guards now detect gzip and
+  ZIP by magic, validate ZIP central-directory metadata before decompression,
+  and stream leaves under explicit limits (256 MiB compressed source, 256 MiB
+  decompressed per layer, depth 3, 4,096 members, 1 MiB header line and a
+  1,000:1 ratio above 8 MiB). ZIP traversal, absolute/drive/UNC paths,
+  symlinks, special files, encrypted members, duplicate names and ambiguous
+  member sets are rejected with a clean input error; metadata entries are
+  ignored and exactly one eligible dataset is selected. Corrupt or truncated
+  gzip/ZIP data no longer exposes raw `BadZipFile`, `BadGzipFile`, `EOFError` or
+  `zlib.error` tracebacks, including in `--stream always` and buffer reads.
+  The streaming engine now fails closed on compressed paths instead of parsing
+  them as UTF-8 text. `/audit` enforces an 18 MiB request-body cap before
+  multipart parsing, a strict upload suffix allowlist (optionally `.gz`) and
+  64 MiB decompression cap per upload; `/predict` and `--scan` behaviour is
+  unchanged.
+- **`leaklens images` and `leaklens splits` accept `--fail-under N`.** The
+  two commands already printed a trust score but rejected the flag that gates
+  on it, so a CI job that wanted the threshold had to parse `--json`. They
+  still exit 1 on any finding and now also exit 1 when the score is below N,
+  as the main command does. A value outside 0-100 exits 2, `splits` still exits
+  2 when no audit could run, and without the flag the exit codes, the printed
+  score and the JSON payload are unchanged. Every finding these commands emit
+  today is `high`, so the score only falls below 100 together with a finding.
+- **The workspace scan refuses a dataset file instead of reading it as
+  source.** Naming `data.csv` as the scan path used to read the file as Python
+  text, find nothing and present a clean scan with one "file" done. The CLI
+  refuses that input; the workspace now does too, with the same wording and the
+  dataset-audit hint. Explicit `.py`, `.ipynb` and `.sql` files still scan,
+  whatever the case of the suffix.
 - **The optional AI layer now fails clearly on an unsupported scikit-learn.**
   scikit-learn 1.10 removed `LogisticRegression(penalty=...)`, and the AI path
   constructed that estimator eagerly, so a predictable version mismatch
@@ -35,12 +65,12 @@
   or a binary file produced a confident-looking audit of the wrong data. The
   reader now refuses any suffix outside
   `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`, `.feather`, `.xlsx`
-  (optionally `.gz`) and lists the supported formats; legacy `.xls` gets the
-  explicit "save it as .xlsx" hint. This is an intentional behavior change:
-  rename or convert the file, or pass a supported suffix. Uppercase suffixes and
-  compressed inner suffixes still dispatch as before. There is deliberately no
-  content sniffing for dispatch.
-
+  (optionally `.gz`, or a `.zip` archive holding one of them) and lists the
+  supported formats; legacy `.xls` gets the explicit "save it as .xlsx" hint.
+  This is an intentional behavior change: rename or convert the file, or pass a
+  supported suffix. Uppercase suffixes and compressed inner suffixes still
+  dispatch as before. There is deliberately no content sniffing to pick a
+  parser for an unknown suffix.
 - **A target rebuilt from two features is now reported as
   `target_composition`.** The Bike Sharing dataset is the classic case:
   `cnt = casual + registered`, so a model shown `casual` and `registered` is

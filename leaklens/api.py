@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import logging
@@ -22,6 +23,7 @@ except ImportError as exc:  # core-only install: name the extra, keep ImportErro
     ) from exc
 
 from . import __version__, assemble
+from .archive import ArchiveFormatError, ArchiveLimits
 from .audit import audit
 from .baseline import BaselineError
 from .drift import DEFAULT_SETTINGS as DEFAULT_DRIFT_SETTINGS
@@ -103,7 +105,138 @@ class UploadLimits:
     """DoS guard for uploaded datasets in POST /audit (size cap, no secrets in logs)."""
 
     MAX_BYTES = 8 * 1024 * 1024  # 8 MiB
+    MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024  # 64 MiB after decompression
     MAX_ROWS = 50_000
+
+
+MAX_REQUEST_BYTES = UploadLimits.MAX_BYTES * 2 + 2 * 1024 * 1024
+_ALLOWED_UPLOAD_SUFFIXES = frozenset(
+    {
+        ".csv",
+        ".tsv",
+        ".json",
+        ".jsonl",
+        ".ndjson",
+        ".parquet",
+        ".feather",
+        ".xlsx",
+        ".zip",
+    }
+)
+_BINARY_OR_COMPRESSED_SUFFIXES = frozenset(
+    {".xlsx", ".parquet", ".feather", ".json", ".zip"}
+)
+
+
+def _suffix_of(name: str) -> str:
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    stem = base
+    while stem.endswith(".gz"):
+        stem = stem[:-3]
+    dot = stem.rfind(".")
+    return stem[dot:] if dot > 0 else ""
+
+
+def _is_compressed_name(name: str) -> bool:
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return base.endswith((".gz", ".zip"))
+
+
+def _validate_upload_name(name: str) -> None:
+    if _suffix_of(name) not in _ALLOWED_UPLOAD_SUFFIXES:
+        accepted = ", ".join(sorted(_ALLOWED_UPLOAD_SUFFIXES))
+        raise HTTPException(
+            415,
+            f"unsupported upload file type for '{name}'; accepted suffixes "
+            f"(optionally .gz): {accepted}",
+        )
+
+
+async def _read_bounded(file: UploadFile, name: str) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while True:
+            chunk = await file.read(64 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > UploadLimits.MAX_BYTES:
+                raise HTTPException(413, f"upload too large (>8 MiB): {name}")
+            chunks.append(chunk)
+    finally:
+        with contextlib.suppress(Exception):
+            await file.close()
+    return b"".join(chunks)
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+async def _empty_receive():
+    return {"type": "http.request", "body": b"", "more_body": False}
+
+
+class BodyLimitMiddleware:
+    """Cap request bodies before FastAPI buffers multipart form data."""
+
+    def __init__(self, app, max_bytes: int = MAX_REQUEST_BYTES) -> None:
+        self.app = app
+        self.max_bytes = max_bytes
+
+    async def _reject(self, scope, receive, send, status: int, detail: str) -> None:
+        response = JSONResponse(status_code=status, content={"detail": detail})
+        await response(scope, _empty_receive, send)
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        raw_length = headers.get(b"content-length")
+        if raw_length is not None:
+            try:
+                declared = int(raw_length.decode("latin-1").split(",")[0].strip())
+            except (UnicodeDecodeError, ValueError):
+                await self._reject(
+                    scope, receive, send, 400, "invalid Content-Length header"
+                )
+                return
+            if declared < 0:
+                await self._reject(
+                    scope, receive, send, 400, "invalid Content-Length header"
+                )
+                return
+            if declared > self.max_bytes:
+                await self._reject(scope, receive, send, 413, "request body too large")
+                return
+        received = 0
+        started = False
+
+        async def limited_receive():
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise _BodyTooLarge
+            return message
+
+        async def tracked_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except _BodyTooLarge:
+            if not started:
+                await self._reject(scope, receive, send, 413, "request body too large")
+
+
+app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_REQUEST_BYTES)
 
 
 def validate_upload_size(name: str, byte_count: int) -> None:
@@ -144,10 +277,9 @@ def _json_form(raw: str | None, name: str):
 
 def _check_upload(name: str, data: bytes) -> None:
     validate_upload_size(name, len(data))
-    # Text formats are row-counted here. Binary containers (xlsx, parquet,
-    # feather, json) are deliberately not newline-counted -- their row count
-    # is only known after decompression, which is enforced in read_dataset().
-    if name.lower().endswith((".xlsx", ".parquet", ".feather", ".json")):
+    # Binary containers and compressed streams are row-counted after parsing;
+    # counting random compressed bytes as newlines is meaningless.
+    if _is_compressed_name(name) or _suffix_of(name) in _BINARY_OR_COMPRESSED_SUFFIXES:
         return
     rows = data.count(b"\n")
     if rows > UploadLimits.MAX_ROWS:
@@ -235,11 +367,16 @@ async def audit_csv(
 ):
     graph_doc = _graph_baseline(_json_form(graph_baseline, "graph baseline"))
     try:
-        data = io.BytesIO(await file.read())
-        raw = data.getvalue()
-        _check_upload(file.filename or "upload", raw)
+        file_name = file.filename or "upload"
+        _validate_upload_name(file_name)
+        raw = await _read_bounded(file, file_name)
+        _check_upload(file_name, raw)
+        audit_archive_limits = ArchiveLimits(
+            max_source_bytes=UploadLimits.MAX_BYTES,
+            max_uncompressed_bytes=UploadLimits.MAX_UNCOMPRESSED_BYTES,
+        )
         positions = duplicate_header_positions(
-            io.BytesIO(raw), file.filename or ""
+            io.BytesIO(raw), file_name, archive_limits=audit_archive_limits
         ).get(target)
         if positions:
             listed = ", ".join(str(index) for index in positions)
@@ -252,18 +389,28 @@ async def audit_csv(
                 column=target,
                 positions=positions,
             )
-        df = read_dataset(data, file.filename or "", max_rows=UploadLimits.MAX_ROWS)
+        df = read_dataset(
+            io.BytesIO(raw),
+            file_name,
+            max_rows=UploadLimits.MAX_ROWS,
+            archive_limits=audit_archive_limits,
+        )
         test_df = None
         if test is not None:
-            raw = await test.read()
-            _check_upload(test.filename or "test", raw)
+            test_name = test.filename or "test"
+            _validate_upload_name(test_name)
+            test_raw = await _read_bounded(test, test_name)
+            _check_upload(test_name, test_raw)
             test_df = read_dataset(
-                io.BytesIO(raw),
-                test.filename or "",
+                io.BytesIO(test_raw),
+                test_name,
                 max_rows=UploadLimits.MAX_ROWS,
+                archive_limits=audit_archive_limits,
             )
     except DatasetLimitError as e:
         raise HTTPException(413, str(e)) from None
+    except ArchiveFormatError as e:
+        raise HTTPException(400, str(e)) from None
     except (HTTPException, AuditInputError):
         raise
     except Exception:  # noqa: BLE001 - re-wrap as HTTP 400 (fail closed)

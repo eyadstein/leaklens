@@ -90,7 +90,7 @@ and how to report a defect, is in [docs/FIRST_RUN.md](docs/FIRST_RUN.md). To see
 the exit-code contract in a CI job, from a failing run to a passing one, follow
 [docs/CI_LEAKAGE_TUTORIAL.md](docs/CI_LEAKAGE_TUTORIAL.md).
 
-On your own data, run `leaklens your_dataset.csv --target your_label`; add `--test your_test.csv` for a held-out split and `--time your_date_column` for temporal checks. CSV, TSV, JSON and JSONL read out of the box; Parquet and Feather need `pyarrow` (`.[parquet]`/`.[feather]`) and Excel needs `openpyxl` (`.[excel]`). Any other suffix, or no suffix, is refused with an error that lists the supported formats instead of being read as CSV.
+On your own data, run `leaklens your_dataset.csv --target your_label`; add `--test your_test.csv` for a held-out split and `--time your_date_column` for temporal checks. CSV, TSV, JSON and JSONL read out of the box; Parquet and Feather need `pyarrow` (`.[parquet]`/`.[feather]`) and Excel needs `openpyxl` (`.[excel]`). Any supported dataset may also be gzip-compressed (`.gz`, including concatenated members and nested layers up to 3) or packed as a ZIP containing exactly one eligible dataset file; see [docs/LIVE_SCANNING.md](docs/LIVE_SCANNING.md#security-model) for the shared archive limits and error rules. Any other suffix, or no suffix, is refused with an error that lists the supported formats instead of being read as CSV.
 
 Nothing to install yet? The [interactive demo](https://eyadstein.github.io/leaklens/demo.html) replays real scanner output in the browser. It is prerecorded and no Python runs there; the CLI is the live audit.
 
@@ -297,7 +297,7 @@ Optional extras:
 python -m pip install "leaklens-ml[parquet,images]"
 ```
 
-`leaklens doctor` checks the interpreter, install location, entry point, core dependencies, extras and configuration validity without network access; pass `--json` for machine-readable output. An unsupported dataset suffix falls back to CSV. An optional format or engine that is not installed raises an `ImportError` naming the extra that provides it.
+`leaklens doctor` checks the interpreter, install location, entry point, core dependencies, extras and configuration validity without network access; pass `--json` for machine-readable output. A dataset suffix that names no supported format is refused with exit `2` and the supported formats listed. Compressed inputs are detected by content as well as suffix, so a renamed gzip or ZIP archive under a supported suffix is still opened through the bounded reader; a corrupt, truncated, encrypted, unsafe or ambiguous archive is a clean exit-2 input error, not a parser traceback. An optional format or engine that is not installed raises an `ImportError` naming the extra that provides it.
 
 ## Command line
 
@@ -328,13 +328,13 @@ leaklens --scan . --intelligence --graph-out evidence.mmd
 | Code | Meaning |
 |---|---|
 | `0` | The audit ran and the gate passed. |
-| `1` | The audit ran and the gate failed: a non-diagnostic high-severity finding, a trust score below `--fail-under`, `--fail-on-new` with a new non-diagnostic finding, or `--fail-on-empty-scan` on a `--scan` run that read no source files. Diagnostic findings never fail it. `splits` and `images` use `1` for an overlap finding; `text` and `dl` use it only with `--fail-on-findings`. |
+| `1` | The audit ran and the gate failed: a non-diagnostic high-severity finding, a trust score below `--fail-under`, `--fail-on-new` with a new non-diagnostic finding, or `--fail-on-empty-scan` on a `--scan` run that read no source files. Diagnostic findings never fail it. `splits` and `images` use `1` for an overlap finding or, with `--fail-under`, a trust score below it; `text` and `dl` use it only with `--fail-on-findings`. |
 | `2` | The command could not run: bad arguments, a missing/unreadable/malformed input, an invalid config or baseline, a resource limit, an unwritable report path, or a missing optional extra. |
 | `130` | Interrupted with Ctrl+C. |
 
 Only `1` means "leakage found"; an execution error never exits `1`, so CI can tell a broken command from a failing audit. An unexpected internal error prints its traceback and exits `2`, so report it rather than reading it as a finding. Two commands use `1` for their own result rather than leakage: `leaklens doctor` reports a problem with the install, and `leaklens verify` reports a manifest that failed verification.
 
-Datasets larger than the in-memory path are audited in chunks by the bounded-memory engine instead of being loaded whole. The CLI switches automatically for streamable inputs (CSV, TSV, JSON Lines, Parquet); `--stream always|never` overrides that, and the `[scale]` table sets the per-file, combined, row, column, field, record, memory, temp-disk and timeout budgets. The same engine backs large local files in `leaklens workspace`. Public uploads are unchanged and stay at 4 MiB by default; see [docs/LIVE_SCANNING.md](docs/LIVE_SCANNING.md) and [docs/WORKSPACE.md](docs/WORKSPACE.md).
+Datasets larger than the in-memory path are audited in chunks by the bounded-memory engine instead of being loaded whole. The CLI switches automatically for streamable inputs (CSV, TSV, JSON Lines, Parquet); `--stream always|never` overrides that, and the `[scale]` table sets the per-file, combined, row, column, field, record, memory, temp-disk and timeout budgets. The streaming engine refuses compressed archive inputs (use `--stream never` or extract first) instead of parsing compressed bytes as text. The same engine backs large local files in `leaklens workspace`. Public uploads are unchanged and stay at 4 MiB by default; see [docs/LIVE_SCANNING.md](docs/LIVE_SCANNING.md) and [docs/WORKSPACE.md](docs/WORKSPACE.md).
 
 ## GitHub Action
 
@@ -528,6 +528,7 @@ All benchmarks are hand-written regression guards shaped around supported rules.
 - A duplicated column header is ambiguous: pandas renames the later occurrence (`a` becomes `a.1`). Selecting a duplicated `--target`, `--time` or `--group` is refused with exit 2 and the positions are named; `--allow-duplicate-headers` keeps the old first-occurrence behaviour. Duplicates that are not selected are announced but still audited as separate columns. A target column with some empty labels is announced because the target-leak checks skip unlabelled rows; an entirely empty target remains an exit-2 error.
 - Diagnostic engines (drift, pipeline, text, deep learning, AI, monitoring intake) never change the trust score or exit code, and AI hypotheses are capped at medium severity and remain experimental.
 - Missingness findings cap at medium severity and never modify data or splits.
+- Compressed dataset input is limited to gzip (concatenated members and up to 3 nested layers) and ZIP with exactly one eligible dataset file. ZIP metadata entries (`__MACOSX/`, `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`) are ignored; zero or multiple eligible files, traversal/absolute/drive/UNC paths, symlinks and special members, encrypted entries, duplicate names and excessive member counts are rejected before extraction. Limits are 256 MiB compressed source, 256 MiB decompressed per layer, 4,096 members, a 1 MiB first line/header and a 1,000:1 ratio once output passes 8 MiB; they are constants, not CLI options. The streaming engine rejects compressed inputs.
 - Image hashing has documented blind spots (colour-only differences, crops beyond 5%, letterboxing), and declared-split checks compare file bytes only, not perceptual similarity.
 - Python 3.13 is outside the CI matrix and is not claimed as verified.
 
@@ -536,6 +537,7 @@ All benchmarks are hand-written regression guards shaped around supported rules.
 - Scanning is local and offline by default. Dataset contents stay on your machine; nothing is uploaded and no service is contacted.
 - The code scanner, deep-learning audit and pipeline audit parse files without executing them. They never import torch/TensorFlow, never unpickle a checkpoint and never extract an archive.
 - `--llm` is opt-in. It sends finding metadata only, and a remote OpenAI-compatible provider receives that metadata only after you configure it. Provider URLs must use HTTP(S), redirects are refused, and API keys are not sent over plain HTTP to non-local hosts.
+- API uploads enforce a request-body cap before multipart parsing, a suffix allowlist, 64 KiB bounded reads, and the shared bounded archive reader. The developer `/audit` endpoint accepts 8 MiB source and 64 MiB decompressed per upload and maps archive corruption to HTTP 400 and limits to 413; the public API keeps the 4 MiB upload guard (24 MiB expanded) and configurable allowlist. See [docs/LIVE_SCANNING.md](docs/LIVE_SCANNING.md#security-model).
 - `POST /predict` trusts an operator-chosen pickle; treat the FastAPI app as local and trusted. The public API is the hardened surface for untrusted uploads.
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md). CI runs bandit, pip-audit, pip-licenses and CodeQL; the release workflow publishes a CycloneDX SBOM outside `dist/` (`python scripts/generate_sbom.py` writes `sbom/sbom.json`).
 

@@ -377,12 +377,20 @@ def images(argv) -> int:
         "--samples", type=int, default=5, help="number of example pairs to print"
     )
     p.add_argument("--json", action="store_true")
+    p.add_argument(
+        "--fail-under",
+        type=float,
+        metavar="N",
+        help="also exit 1 if the trust score is below N (0-100)",
+    )
     a = p.parse_args(argv)
 
     if not 0 <= a.max_distance <= 64:
         p.error("--max-distance must be between 0 and 64")
     if a.samples < 0:
         p.error("--samples must be non-negative")
+    if a.fail_under is not None and not 0 <= a.fail_under <= 100:
+        p.error("--fail-under must be between 0 and 100")
     # A missing folder used to scan as zero images and report a clean run.
     for label, value in (("train", a.train_dir), ("test", a.test_dir)):
         if not Path(value).is_dir():
@@ -449,7 +457,8 @@ def images(argv) -> int:
         if not audit.findings:
             print("No leakage found.")
 
-    return 1 if audit.findings else 0
+    below = a.fail_under is not None and rep["trust_score"] < a.fail_under
+    return 1 if audit.findings or below else 0
 
 
 def splits(argv) -> int:
@@ -471,10 +480,18 @@ def splits(argv) -> int:
         "--samples", type=int, default=5, help="number of example groups to print"
     )
     p.add_argument("--json", action="store_true")
+    p.add_argument(
+        "--fail-under",
+        type=float,
+        metavar="N",
+        help="also exit 1 if the trust score is below N (0-100)",
+    )
     a = p.parse_args(argv)
 
     if a.samples < 0:
         p.error("--samples must be non-negative")
+    if a.fail_under is not None and not 0 <= a.fail_under <= 100:
+        p.error("--fail-under must be between 0 and 100")
 
     from .image_splits import audit_splits
 
@@ -525,7 +542,8 @@ def splits(argv) -> int:
 
     if not audit.ok:
         return 2
-    return 1 if audit.findings else 0
+    below = a.fail_under is not None and rep["trust_score"] < a.fail_under
+    return 1 if audit.findings or below else 0
 
 
 def text(argv) -> int:
@@ -1514,12 +1532,16 @@ def main(argv=None) -> int:
         for path, sheet in ((a.train, a.sheet), (test_path, None)):
             if not path:
                 continue
-            code = _duplicate_header_guard(
-                path,
-                (target, time_col, group_col),
-                allow=a.allow_duplicate_headers,
-                sheet=sheet,
-            )
+            try:
+                code = _duplicate_header_guard(
+                    path,
+                    (target, time_col, group_col),
+                    allow=a.allow_duplicate_headers,
+                    sheet=sheet,
+                )
+            except (OSError, ValueError) as exc:
+                print(_read_error(path, exc), file=sys.stderr)
+                return 2
             if code:
                 return code
     if use_scale:

@@ -281,7 +281,7 @@ Split by entity with GroupShuffleSplit or GroupKFold so no entity appears in bot
 - Introduced: 0.13.0
 - Anchor: `#feature_overlap`
 
-Deduplicate feature vectors before splitting, or split by entity. Identical features with conflicting labels let the model memorise a held-out row.
+Deduplicate feature vectors before splitting, or split by entity. Identical features with conflicting labels let the model memorise a held-out row. Labels are compared after trimming surrounding whitespace and a trailing full stop; case and numeric formatting are kept, so genuinely different classes still conflict.
 
 ### near_duplicate_overlap
 
