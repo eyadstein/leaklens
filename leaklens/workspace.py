@@ -52,7 +52,7 @@ from .report import render
 from .scale import CancelToken, ResourceBudget, streamable
 from .scale.budget import GIB, MIB
 from .scale.inputs import STREAMABLE_SUFFIXES
-from .scanner import scan_file, scan_targets
+from .scanner import SOURCE_SUFFIXES, scan_file, scan_targets
 from .sqlscan import SqlSettings, scan_sql_file
 from .sqlscan import available as sql_available
 from .suppression import SuppressionRule
@@ -1212,6 +1212,13 @@ class WorkspaceScanManager:
             raise WorkspacePathError(f"not found: {path}")
         if not (target.is_file() or target.is_dir()):
             raise WorkspacePathError(f"not a file or folder: {path}")
+        if target.is_file() and target.suffix.lower() not in SOURCE_SUFFIXES:
+            # A dataset named directly used to be read as source text and shown
+            # as a clean scan; the CLI refuses the same input (Phase 48).
+            raise WorkspacePathError(
+                f"{path} is not a Python, notebook or SQL source file; "
+                "scan a .py, .ipynb or .sql file, or use the dataset audit"
+            )
         if sql and not sql_available():
             raise WorkspacePathError(
                 'SQL scanning needs the sql extra: pip install "leaklens-ml[sql]"'
@@ -1272,7 +1279,7 @@ class WorkspaceScanManager:
                 relative = _relative(path, self.root)
                 session.update(done=index, current=relative)
                 try:
-                    if path.suffix == ".sql":
+                    if path.suffix.lower() == ".sql":
                         findings.extend(scan_sql_file(path, settings=settings))
                     else:
                         findings.extend(scan_file(path))

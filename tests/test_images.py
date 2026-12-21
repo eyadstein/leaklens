@@ -1,13 +1,15 @@
 import json
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 Image = pytest.importorskip("PIL.Image")
 
-from leaklens import images
+from leaklens import cli, images
 from leaklens.cli import main
 from leaklens.images import ImageBudget, ImageRefused, dhash, hash_dir, image_overlap
+from leaklens.leakage import Finding
 
 
 def _picture(seed, size=128):
@@ -104,6 +106,79 @@ def test_cli_text_and_json(splits, capsys):
     assert rep["trust_score"] < 100
     assert rep["near_duplicates"] == len(rep["pairs"]) == 1
     assert rep["findings"][0]["kind"] == "image_overlap"
+
+
+@pytest.mark.parametrize(
+    ("overlap", "fail_under", "code"),
+    [
+        (False, None, 0),
+        (False, "100", 0),  # a clean run scores 100, at the threshold
+        (True, None, 1),
+        (True, "70", 1),  # the overlap scores 65, below the threshold
+        (True, "65", 1),  # at or above the threshold the finding still exits 1
+        (True, "0", 1),
+    ],
+)
+def test_cli_fail_under_adds_to_the_finding_gate(splits, overlap, fail_under, code):
+    train, test = splits
+    if not overlap:
+        (test / "copy.jpg").unlink()
+    argv = ["images", str(train), str(test)]
+    if fail_under is not None:
+        argv += ["--fail-under", fail_under]
+    assert main(argv) == code
+
+
+@pytest.mark.parametrize(("fail_under", "code"), [("90", 1), ("80", 0), ("70", 0)])
+def test_cli_fail_under_compares_the_printed_score(
+    splits, capsys, monkeypatch, fail_under, code
+):
+    # Every images finding is high and already exits 1, so today the score only
+    # drops below 100 together with a finding. Pinning it tests the gate alone.
+    train, test = splits
+    (test / "copy.jpg").unlink()
+    monkeypatch.setattr(cli, "score", lambda findings: 80)
+    assert main(["images", str(train), str(test), "--fail-under", fail_under]) == code
+    assert "LeakLens trust score: 80/100" in capsys.readouterr().out
+
+
+def test_cli_fail_under_keeps_exit_one_for_a_medium_diagnostic(
+    splits, capsys, monkeypatch
+):
+    # A diagnostic does not lower the score, so 100 is not below 100; the
+    # existing exit on any finding still fails the run.
+    train, test = splits
+    (test / "copy.jpg").unlink()
+    analyze = images.analyze_images
+
+    def with_diagnostic(*args, **kwargs):
+        audit = analyze(*args, **kwargs)
+        note = Finding("medium", "image_overlap", "*", "note", diagnostic=True)
+        return replace(audit, findings=[*audit.findings, note])
+
+    monkeypatch.setattr(images, "analyze_images", with_diagnostic)
+    argv = ["images", str(train), str(test), "--json", "--fail-under", "100"]
+    assert main(argv) == 1
+    assert json.loads(capsys.readouterr().out)["trust_score"] == 100
+
+
+@pytest.mark.parametrize("fmt", [[], ["--json"]])
+def test_cli_fail_under_leaves_the_output_unchanged(splits, capsys, fmt):
+    train, test = splits
+    argv = ["images", str(train), str(test), *fmt]
+    main(argv)
+    without = capsys.readouterr().out
+    main([*argv, "--fail-under", "90"])
+    assert capsys.readouterr().out == without
+
+
+@pytest.mark.parametrize("value", ["-1", "100.5", "nan"])
+def test_cli_fail_under_outside_0_to_100_exits_two(splits, capsys, value):
+    train, test = splits
+    with pytest.raises(SystemExit) as exc:
+        main(["images", str(train), str(test), "--fail-under", value])
+    assert exc.value.code == 2
+    assert "--fail-under must be between 0 and 100" in capsys.readouterr().err
 
 
 def _saved(tmp_path, seed, name="shot.png", size=32):
