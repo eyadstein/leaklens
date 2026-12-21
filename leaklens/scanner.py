@@ -260,6 +260,60 @@ def _kw_false(c, name: str) -> bool:
     )
 
 
+# Calls that seed torch's global generator (what random_split uses when it is given no generator).
+GLOBAL_SEEDERS = {"seed_everything", "set_seed"}
+
+
+def _root_name(expr) -> str:
+    while isinstance(expr, ast.Attribute):
+        expr = expr.value
+    return expr.id if isinstance(expr, ast.Name) else ""
+
+
+def _seeds_torch_globally(c, torch_aliases, manual_seed_aliases) -> bool:
+    """torch.manual_seed(...) or a seed_everything()/set_seed() helper: seeds the global generator."""
+    f = c.func
+    if isinstance(f, ast.Name) and (
+        f.id in manual_seed_aliases or f.id == "manual_seed"
+    ):
+        return True
+    if isinstance(f, ast.Attribute) and f.attr == "manual_seed":
+        return _root_name(f.value) in torch_aliases
+    return _name(c) in GLOBAL_SEEDERS
+
+
+def _random_split_call(c, torch_aliases, random_split_aliases, foreign_random_splits):
+    """random_split imported from torch, bare when torch is imported, or called on a torch alias."""
+    f = c.func
+    if isinstance(f, ast.Name):
+        if f.id in random_split_aliases:
+            return True
+        return f.id == "random_split" and f.id not in foreign_random_splits
+    return (
+        isinstance(f, ast.Attribute)
+        and f.attr == "random_split"
+        and _root_name(f.value) in torch_aliases
+    )
+
+
+def _random_split_unseeded(c: ast.Call) -> bool:
+    """random_split(dataset, lengths) with no generator: the split comes from the global RNG.
+
+    generator is the third positional parameter. A *args/**kwargs expansion might carry it,
+    so assume it does (same rule as _has_seed). An explicit generator is the caller's choice
+    and is never flagged; only a missing generator or a literal generator=None is.
+    """
+    if any(isinstance(a, ast.Starred) for a in c.args):
+        return False
+    if any(kw.arg is None for kw in c.keywords):
+        return False
+    gen = c.args[2] if len(c.args) >= 3 else None
+    for kw in c.keywords:
+        if kw.arg == "generator":
+            gen = kw.value
+    return gen is None or (isinstance(gen, ast.Constant) and gen.value is None)
+
+
 def scan_source(src: str, label: str = "<src>", cells=None) -> list[Finding]:
     from .cvcheck import scan_cv
     from .flow import merge, scan_flow
@@ -304,6 +358,9 @@ def _scan_core(
                     sk_aliases[al.asname] = al.name
 
     pandas_aliases, get_dummies_aliases = set(), set()
+    torch_aliases, random_split_aliases, manual_seed_aliases = set(), set(), set()
+    foreign_random_splits: set[str] = set()
+    imports_torch = False
 
     for n in index.get(ast.Assign, ()):
         assigns.append(n)
@@ -321,10 +378,24 @@ def _scan_core(
             for al in n.names:
                 if al.name == "get_dummies":
                     get_dummies_aliases.add(al.asname or al.name)
+        elif (n.module or "").split(".")[0] == "torch":
+            imports_torch = True
+            for al in n.names:
+                if al.name == "random_split":
+                    random_split_aliases.add(al.asname or al.name)
+                elif al.name == "manual_seed":
+                    manual_seed_aliases.add(al.asname or al.name)
+        else:
+            for al in n.names:
+                if al.name == "random_split":
+                    foreign_random_splits.add(al.asname or al.name)
     for n in index.get(ast.Import, ()):
         for al in n.names:
             if al.name == "pandas":
                 pandas_aliases.add(al.asname or "pandas")
+            if al.name.split(".")[0] == "torch":
+                imports_torch = True
+                torch_aliases.add(al.asname or al.name.split(".")[0])
 
     assigns.sort(key=lambda n: n.lineno)
 
@@ -553,6 +624,12 @@ def _scan_core(
                     )
                 )
 
+    # random_split() draws from torch's global RNG unless given a generator, so a
+    # torch.manual_seed()/seed_everything() call anywhere in the file makes it reproducible.
+    torch_unseeded_global = imports_torch and not any(
+        _seeds_torch_globally(c, torch_aliases, manual_seed_aliases) for c in calls
+    )
+
     for c in sorted(calls, key=lambda x: (x.lineno, x.col_offset)):
         f = c.func
         nm = _name(c)
@@ -615,6 +692,23 @@ def _scan_core(
                     "no_random_state",
                     loc(c.lineno),
                     f"{nm}() without random_state: it always shuffles, so folds differ on every run, so results are not reproducible",
+                    stable_key=keys[id(c)],
+                )
+            )
+        elif (
+            torch_unseeded_global
+            and _random_split_call(
+                c, torch_aliases, random_split_aliases, foreign_random_splits
+            )
+            and _random_split_unseeded(c)
+        ):
+            out.append(
+                Finding(
+                    "low",
+                    "no_random_state",
+                    loc(c.lineno),
+                    "random_split() without a generator: the split comes from torch's global RNG, "
+                    "so it differs on every run and results are not reproducible",
                     stable_key=keys[id(c)],
                 )
             )

@@ -278,7 +278,7 @@ export const fixtures = {
           "kind": "no_random_state",
           "column": "bad_pipeline.py:9",
           "detail": "train_test_split() without random_state: a different split on every run, so results are not reproducible",
-          "fix": "Record the run's randomness and determinism settings: a seed wherever randomness enters (seed=<int> in PyTorch/Lightning, seed_everything, set_random_seed, or random_state=<int> in scikit-learn/XGBoost/LightGBM), deterministic-algorithm flags (torch.use_deterministic_algorithms, enable_op_determinism) when mixed precision or distributed training is used, and the precision/topology itself (precision, strategy, devices) in the pipeline metadata so the same run can be compared.",
+          "fix": "Record the run's randomness and determinism settings: a seed wherever randomness enters (seed=<int> in PyTorch/Lightning, seed_everything, set_random_seed, or random_state=<int> in scikit-learn/XGBoost/LightGBM), deterministic-algorithm flags (torch.use_deterministic_algorithms, enable_op_determinism) when mixed precision or distributed training is used, and the precision/topology itself (precision, strategy, devices) in the pipeline metadata so the same run can be compared. For torch.utils.data.random_split(), pass generator=torch.Generator().manual_seed(<int>) or call torch.manual_seed(<int>) first.",
           "line": 9,
           "evidence": []
         },
