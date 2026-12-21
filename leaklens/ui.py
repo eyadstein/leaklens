@@ -18,16 +18,6 @@ st.caption("Catch data leakage before it fools you.")
 t1, t2, t3 = st.tabs(["Dataset audit", "Code scanner", "Model arena"])
 
 
-def _archive_limits():
-    from leaklens.api import UploadLimits
-    from leaklens.archive import ArchiveLimits
-
-    return ArchiveLimits(
-        max_source_bytes=UploadLimits.MAX_BYTES,
-        max_uncompressed_bytes=UploadLimits.MAX_UNCOMPRESSED_BYTES,
-    )
-
-
 def show(fs, key, audit_data=None, impact_data=None):
     findings = [f.to_dict() for f in fs]
     trust_score = score(fs)
@@ -76,9 +66,9 @@ with t1:
                 up,
                 up.name,
                 max_rows=UploadLimits.MAX_ROWS,
-                archive_limits=_archive_limits(),
+                archive_limits=UploadLimits.archive_limits(),
             )
-        except (DatasetLimitError, HTTPException, ValueError) as exc:
+        except (DatasetLimitError, HTTPException, ValueError, ImportError) as exc:
             st.error(f"Invalid dataset: {exc}")
             st.stop()
         target = st.selectbox(
@@ -102,9 +92,9 @@ with t1:
                     te_up,
                     te_up.name,
                     max_rows=UploadLimits.MAX_ROWS,
-                    archive_limits=_archive_limits(),
+                    archive_limits=UploadLimits.archive_limits(),
                 )
-            except (DatasetLimitError, HTTPException, ValueError) as exc:
+            except (DatasetLimitError, HTTPException, ValueError, ImportError) as exc:
                 st.error(f"Invalid test dataset: {exc}")
                 st.stop()
             fs += split_overlap(df, te)
@@ -158,9 +148,9 @@ with t3:
                 up3,
                 up3.name,
                 max_rows=UploadLimits.MAX_ROWS,
-                archive_limits=_archive_limits(),
+                archive_limits=UploadLimits.archive_limits(),
             )
-        except (DatasetLimitError, HTTPException, ValueError) as exc:
+        except (DatasetLimitError, HTTPException, ValueError, ImportError) as exc:
             st.error(f"Invalid dataset: {exc}")
             st.stop()
         tgt = st.selectbox(

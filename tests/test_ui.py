@@ -306,3 +306,62 @@ def test_ui_rejects_oversize_compressed_upload_before_reading(monkeypatch):
     st = holder["st"]
     assert "upload too large" in st.error.call_args.args[0]
     st.download_button.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("key", "uploads", "message"),
+    [
+        ("tr", lambda data: {"tr": data}, "Invalid dataset"),
+        (
+            "te",
+            lambda data: {"tr": _Upload(LEAKY_CSV, "train.csv"), "te": data},
+            "Invalid test dataset",
+        ),
+        ("ar", lambda data: {"ar": data}, "Invalid dataset"),
+    ],
+)
+def test_ui_optional_format_zip_missing_extra_fails_cleanly(
+    monkeypatch, key, uploads, message
+):
+    from leaklens import readers
+
+    monkeypatch.setattr(readers, "_available", lambda module: False)
+    holder = {}
+    with pytest.raises(_Stop):
+        _run_ui(
+            monkeypatch,
+            uploads(_Upload(_zip([("data.parquet", b"PAR1")]), "data.zip")),
+            holder=holder,
+        )
+    st = holder["st"]
+    error = st.error.call_args.args[0]
+    assert error.startswith(message)
+    assert "parquet" in error
+    assert "pip install" in error
+    st.download_button.assert_not_called()
+
+
+def test_ui_rejects_zip_without_supported_dataset_member(monkeypatch):
+    holder = {}
+    with pytest.raises(_Stop):
+        _run_ui(
+            monkeypatch,
+            {"tr": _Upload(_zip([("notes.txt", b"hello")]), "notes.zip")},
+            holder=holder,
+        )
+    st = holder["st"]
+    assert "no supported tabular dataset" in st.error.call_args.args[0]
+    st.download_button.assert_not_called()
+
+
+def test_ui_rejects_renamed_non_gzip_upload(monkeypatch):
+    holder = {}
+    with pytest.raises(_Stop):
+        _run_ui(
+            monkeypatch,
+            {"tr": _Upload(LEAKY_CSV, "train.csv.gz")},
+            holder=holder,
+        )
+    st = holder["st"]
+    assert "not a gzip stream" in st.error.call_args.args[0]
+    st.download_button.assert_not_called()
