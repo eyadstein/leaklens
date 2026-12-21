@@ -18,6 +18,16 @@ st.caption("Catch data leakage before it fools you.")
 t1, t2, t3 = st.tabs(["Dataset audit", "Code scanner", "Model arena"])
 
 
+def _archive_limits():
+    from leaklens.api import UploadLimits
+    from leaklens.archive import ArchiveLimits
+
+    return ArchiveLimits(
+        max_source_bytes=UploadLimits.MAX_BYTES,
+        max_uncompressed_bytes=UploadLimits.MAX_UNCOMPRESSED_BYTES,
+    )
+
+
 def show(fs, key, audit_data=None, impact_data=None):
     findings = [f.to_dict() for f in fs]
     trust_score = score(fs)
@@ -52,7 +62,9 @@ def show(fs, key, audit_data=None, impact_data=None):
 
 
 with t1:
-    up = st.file_uploader("Training CSV", type="csv", key="tr")
+    up = st.file_uploader(
+        "Training CSV (.csv, .csv.gz or .zip)", type=["csv", "gz", "zip"], key="tr"
+    )
     if up:
         from leaklens.api import UploadLimits, validate_upload_size
         from leaklens.readers import DatasetLimitError, read_dataset
@@ -60,7 +72,12 @@ with t1:
         try:
             validate_upload_size(up.name or "upload", up.size or len(up.getvalue()))
             up.seek(0)
-            df = read_dataset(up, up.name, max_rows=UploadLimits.MAX_ROWS)
+            df = read_dataset(
+                up,
+                up.name,
+                max_rows=UploadLimits.MAX_ROWS,
+                archive_limits=_archive_limits(),
+            )
         except (DatasetLimitError, HTTPException, ValueError) as exc:
             st.error(f"Invalid dataset: {exc}")
             st.stop()
@@ -69,7 +86,9 @@ with t1:
         )
         thr = st.slider("Leak threshold", 0.80, 1.00, 0.95, 0.01)
         te_up = st.file_uploader(
-            "Optional test CSV (checks overlap)", type="csv", key="te"
+            "Optional test CSV (.csv, .csv.gz or .zip; checks overlap)",
+            type=["csv", "gz", "zip"],
+            key="te",
         )
         fs = scan(df, target, thr)
         impact_data = None
@@ -79,7 +98,12 @@ with t1:
                     te_up.name or "upload", te_up.size or len(te_up.getvalue())
                 )
                 te_up.seek(0)
-                te = read_dataset(te_up, te_up.name, max_rows=UploadLimits.MAX_ROWS)
+                te = read_dataset(
+                    te_up,
+                    te_up.name,
+                    max_rows=UploadLimits.MAX_ROWS,
+                    archive_limits=_archive_limits(),
+                )
             except (DatasetLimitError, HTTPException, ValueError) as exc:
                 st.error(f"Invalid test dataset: {exc}")
                 st.stop()
@@ -120,7 +144,9 @@ with t2:
         show(scan_source(code, "pasted"), key="code")
 
 with t3:
-    up3 = st.file_uploader("Training CSV", type="csv", key="ar")
+    up3 = st.file_uploader(
+        "Training CSV (.csv, .csv.gz or .zip)", type=["csv", "gz", "zip"], key="ar"
+    )
     if up3:
         from leaklens.api import UploadLimits, validate_upload_size
         from leaklens.readers import DatasetLimitError, read_dataset
@@ -128,7 +154,12 @@ with t3:
         try:
             validate_upload_size(up3.name or "upload", up3.size or len(up3.getvalue()))
             up3.seek(0)
-            df3 = read_dataset(up3, up3.name, max_rows=UploadLimits.MAX_ROWS)
+            df3 = read_dataset(
+                up3,
+                up3.name,
+                max_rows=UploadLimits.MAX_ROWS,
+                archive_limits=_archive_limits(),
+            )
         except (DatasetLimitError, HTTPException, ValueError) as exc:
             st.error(f"Invalid dataset: {exc}")
             st.stop()

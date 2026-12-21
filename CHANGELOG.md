@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The Streamlit UI accepts gzip and ZIP dataset uploads.** The three dataset
+  uploaders (training, optional test and arena) now accept `.csv`, `.gz` and
+  `.zip` and read them through the same bounded archive reader as the CLI and
+  `/audit`, with the same 8 MiB source and 64 MiB decompressed upload caps.
+  Corrupt, ambiguous or unsupported archives show a clean input error and are
+  never parsed as CSV.
 - **`--fail-on-empty-scan` turns a scan that read nothing into a CI failure.**
   A `--scan` folder with no source files already says so instead of reporting a
   clean audit, but it still exits `0`, so a mistyped or stale path passes CI. The
