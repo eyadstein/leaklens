@@ -365,3 +365,80 @@ def test_ui_rejects_renamed_non_gzip_upload(monkeypatch):
     st = holder["st"]
     assert "not a gzip stream" in st.error.call_args.args[0]
     st.download_button.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("key", "uploads", "message"),
+    [
+        ("tr", lambda data: {"tr": data}, "Invalid dataset"),
+        (
+            "te",
+            lambda data: {"tr": _Upload(LEAKY_CSV, "train.csv"), "te": data},
+            "Invalid test dataset",
+        ),
+        ("ar", lambda data: {"ar": data}, "Invalid dataset"),
+    ],
+)
+def test_ui_zero_column_upload_fails_cleanly(monkeypatch, key, uploads, message):
+    holder = {}
+    with pytest.raises(_Stop):
+        _run_ui(
+            monkeypatch,
+            uploads(_Upload(_zip([("t.json", b"[]")]), "empty.zip")),
+            holder=holder,
+        )
+    st = holder["st"]
+    assert st.error.call_args.args[0].startswith(message)
+    assert "no columns" in st.error.call_args.args[0]
+    st.download_button.assert_not_called()
+
+
+def test_ui_plain_csv_upload_unchanged(monkeypatch):
+    st = _run_ui(monkeypatch, {"tr": _Upload(LEAKY_CSV, "train.csv")})
+    st.error.assert_not_called()
+    assert "target_leakage" in st.download_button.call_args.kwargs["data"]
+
+
+def test_ui_optional_test_and_arena_oversize_rejected_before_reading(monkeypatch):
+    from leaklens import readers
+    from leaklens.api import UploadLimits
+
+    real_read = readers.read_dataset
+    calls = []
+
+    def spy(*args, **kwargs):
+        calls.append(kwargs)
+        return real_read(*args, **kwargs)
+
+    monkeypatch.setattr(readers, "read_dataset", spy)
+    holder = {}
+    with pytest.raises(_Stop):
+        _run_ui(
+            monkeypatch,
+            {
+                "tr": _Upload(LEAKY_CSV, "train.csv"),
+                "te": _Upload(
+                    gzip.compress(LEAKY_CSV),
+                    "test.csv.gz",
+                    size=UploadLimits.MAX_BYTES + 1,
+                ),
+            },
+            holder=holder,
+        )
+    assert len(calls) == 1
+    assert "upload too large" in holder["st"].error.call_args.args[0]
+    holder = {}
+    with pytest.raises(_Stop):
+        _run_ui(
+            monkeypatch,
+            {
+                "ar": _Upload(
+                    gzip.compress(LEAKY_CSV),
+                    "arena.csv.gz",
+                    size=UploadLimits.MAX_BYTES + 1,
+                )
+            },
+            holder=holder,
+        )
+    assert len(calls) == 1
+    assert "upload too large" in holder["st"].error.call_args.args[0]

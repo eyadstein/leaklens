@@ -68,6 +68,8 @@ with t1:
                 max_rows=UploadLimits.MAX_ROWS,
                 archive_limits=UploadLimits.archive_limits(),
             )
+            if not len(df.columns):
+                raise ValueError("dataset has no columns")
         except (DatasetLimitError, HTTPException, ValueError, ImportError) as exc:
             st.error(f"Invalid dataset: {exc}")
             st.stop()
@@ -94,6 +96,8 @@ with t1:
                     max_rows=UploadLimits.MAX_ROWS,
                     archive_limits=UploadLimits.archive_limits(),
                 )
+                if not len(te.columns):
+                    raise ValueError("test dataset has no columns")
             except (DatasetLimitError, HTTPException, ValueError, ImportError) as exc:
                 st.error(f"Invalid test dataset: {exc}")
                 st.stop()
@@ -150,6 +154,8 @@ with t3:
                 max_rows=UploadLimits.MAX_ROWS,
                 archive_limits=UploadLimits.archive_limits(),
             )
+            if not len(df3.columns):
+                raise ValueError("dataset has no columns")
         except (DatasetLimitError, HTTPException, ValueError, ImportError) as exc:
             st.error(f"Invalid dataset: {exc}")
             st.stop()
