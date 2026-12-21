@@ -14,6 +14,7 @@ ones ``read_dataset`` produces; only the memory profile differs.
 
 from __future__ import annotations
 
+import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -84,9 +85,35 @@ def streamable(path: Path | str) -> bool:
     return suffix(path) in STREAMABLE_SUFFIXES
 
 
+def _reject_archive_input(path: Path) -> None:
+    """Fail closed on gzip/ZIP content instead of parsing it as text."""
+    ext = suffix(path)
+    if ext in {".gz", ".zip"}:
+        raise ScaleError(
+            "format",
+            f"{path.name}: compressed archive input is not supported by the "
+            "streaming engine; extract it or use --stream never",
+        )
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(8)
+    except OSError:
+        return
+    if head[:2] == b"\x1f\x8b" or (
+        head[:4] in {b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"}
+        and zipfile.is_zipfile(path)
+    ):
+        raise ScaleError(
+            "format",
+            f"{path.name}: compressed archive input is not supported by "
+            "the streaming engine; extract it or use --stream never",
+        )
+
+
 def _require_streamable(path: Path) -> str:
     ext = suffix(path)
     if ext in STREAMABLE_SUFFIXES:
+        _reject_archive_input(path)
         return ext
     if ext in IN_MEMORY_SUFFIXES:
         raise ScaleError(
@@ -95,6 +122,7 @@ def _require_streamable(path: Path) -> str:
             "accepts CSV, TSV, JSON Lines, Parquet. Convert it to CSV or raise "
             "--max-bytes and use --stream never.",
         )
+    _reject_archive_input(path)
     # The CLI has always treated an unknown suffix as CSV.
     return ".csv"
 
@@ -277,6 +305,7 @@ def scan_record_limits(
     # input error here, not the OSError -> disk translation of the entry points.
     if not path.is_file():
         raise ScaleError("input", f"{path.name} was not found or is not a file")
+    _reject_archive_input(path)
     size = path.stat().st_size
     # The per-file cap belongs here too; probe repeats the check for callers
     # that skip the record scan.
@@ -533,6 +562,7 @@ def validate_prefix(path: Path, limit: int = 128 * 1024) -> None:
     as a single column.
     """
     head = preview_bytes(path, limit)
+    _reject_archive_input(Path(path))
     ext = suffix(path)
     if ext == ".parquet":
         if not head.startswith(b"PAR1"):

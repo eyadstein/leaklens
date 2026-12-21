@@ -29,6 +29,20 @@
       "description": "Every finding the detectors produced, including suppressed ones, in detector order.",
       "items": { "$ref": "#/$defs/finding" }
     },
+    "scan": {
+      "type": "object",
+      "description": "Present only on --scan runs: the targets requested and how many source files were actually read. `empty` is true when no source file could be scanned; the trust score is then not a clean-audit result.",
+      "required": ["targets", "files", "empty"],
+      "properties": {
+        "targets": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "files": { "type": "integer", "minimum": 0 },
+        "empty": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "policy": {
       "type": "object",
       "description": "What the baseline and suppressions did. Empty when neither is configured.",

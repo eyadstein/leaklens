@@ -5,6 +5,8 @@ The CLI, the Python API and the composite Action all rely on the same rule:
 returned an empty finding list, so the run printed ``100/100`` and exited 0.
 """
 
+import json
+
 import pytest
 
 from leaklens.cli import main
@@ -69,14 +71,17 @@ def test_empty_directory_is_a_valid_empty_scan(tmp_path, capsys):
     assert main(["--scan", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "100/100" in out
-    assert "No leakage found" in out
+    assert "No source files were scanned" in out
+    assert "No leakage found" not in out
 
 
 def test_directory_with_only_unsupported_files_is_a_valid_empty_scan(tmp_path, capsys):
     (tmp_path / "notes.txt").write_text("not source\n", encoding="utf-8")
     (tmp_path / "data.csv").write_text("a\n1\n", encoding="utf-8")
     assert main(["--scan", str(tmp_path)]) == 0
-    assert "No leakage found" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "No scannable source files under" in out
+    assert "No leakage found" not in out
 
 
 def test_empty_scan_says_no_source_files(tmp_path, capsys):
@@ -84,7 +89,64 @@ def test_empty_scan_says_no_source_files(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "No scannable source files under" in out
     assert "nothing was scanned" not in out
-    assert out.splitlines()[-1] == "No leakage found."
+    assert out.splitlines()[-1] == (
+        "No source files were scanned, so this is not a clean-audit result."
+    )
+
+
+def test_explicit_dataset_file_is_refused(tmp_path, capsys):
+    data = tmp_path / "data.csv"
+    data.write_text("a,label\n1,0\n2,1\n", encoding="utf-8")
+    assert main(["--scan", str(data)]) == 2
+    out, err = capsys.readouterr()
+    assert "100/100" not in out
+    assert str(data) in err
+    assert "dataset" in err
+    assert "--target" in err
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "script", "model.pkl"])
+def test_explicit_non_source_file_is_refused(tmp_path, capsys, name):
+    target = tmp_path / name
+    target.write_text("data\n", encoding="utf-8")
+    assert main(["--scan", str(target)]) == 2
+    out, err = capsys.readouterr()
+    assert "100/100" not in out
+    assert "Python" in err and "notebook" in err
+
+
+def test_explicit_uppercase_python_suffix_still_scans(tmp_path, capsys):
+    clean = tmp_path / "CLEAN.PY"
+    clean.write_text(CLEAN, encoding="utf-8")
+    assert main(["--scan", str(clean)]) == 0
+    assert "100/100" in capsys.readouterr().out
+
+
+def test_dataset_audit_with_an_empty_scan_dir_is_still_clean(tmp_path, capsys):
+    dataset = tmp_path / "train.csv"
+    dataset.write_text("a,label\n1,0\n2,1\n", encoding="utf-8")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert main([str(dataset), "--target", "label", "--scan", str(empty)]) == 0
+    out = capsys.readouterr().out
+    assert "No scannable source files under" in out
+    assert "No leakage found" in out
+
+
+def test_json_empty_scan_marks_no_files(tmp_path, capsys):
+    assert main(["--scan", str(tmp_path), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["scan"]["files"] == 0
+    assert payload["scan"]["empty"] is True
+    assert payload["scan"]["targets"] == [str(tmp_path)]
+
+
+def test_json_populated_scan_marks_scanned_files(tmp_path, capsys):
+    (tmp_path / "clean.py").write_text(CLEAN, encoding="utf-8")
+    assert main(["--scan", str(tmp_path), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["scan"]["files"] == 1
+    assert payload["scan"]["empty"] is False
 
 
 def test_pipeline_only_scan_does_not_claim_nothing_was_scanned(tmp_path, capsys):

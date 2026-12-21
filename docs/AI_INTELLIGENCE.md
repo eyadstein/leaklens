@@ -212,7 +212,13 @@ removed `LogisticRegression(penalty=...)`, which the benchmark's L1 candidate
 passes, and the artifact is pinned to the minor that produced it. Under an
 unsupported 1.10 environment the artifact is refused, the AI path is unavailable,
 and the CLI prints `AI analysis unavailable; deterministic results are
-unchanged` without touching findings, severity or exit code. Widening the range
+unchanged` without touching findings, severity or exit code. Since Phase 48 the
+library entry point raises one `RuntimeError` naming
+`scikit-learn>=1.3,<1.10` and the installed version before constructing any
+estimator, so a predictable mismatch never surfaces as a raw `TypeError`; the CLI
+prints that same message. The published `0.15.2` wheel was built before the cap
+landed, so its metadata still allows 1.10; a release is required to fix that.
+Widening the range
 is a coordinated change: use the equivalent `l1_ratio=1.0` constructor (verified
 to produce identical coefficients on 1.9 and 1.10), raise the floor to the
 release that honours it, regenerate the artifact on the new target, and re-run

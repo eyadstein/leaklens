@@ -2,6 +2,67 @@
 
 ## Unreleased
 
+- **Compressed dataset inputs go through one bounded archive reader.**
+  `read_dataset`, the CLI, `/audit` and the workspace guards now detect gzip and
+  ZIP by magic, validate ZIP central-directory metadata before decompression,
+  and stream leaves under explicit limits (256 MiB compressed source, 256 MiB
+  decompressed per layer, depth 3, 4,096 members, 1 MiB header line and a
+  1,000:1 ratio above 8 MiB). ZIP traversal, absolute/drive/UNC paths,
+  symlinks, special files, encrypted members, duplicate names and ambiguous
+  member sets are rejected with a clean input error; metadata entries are
+  ignored and exactly one eligible dataset is selected. Corrupt or truncated
+  gzip/ZIP data no longer exposes raw `BadZipFile`, `BadGzipFile`, `EOFError` or
+  `zlib.error` tracebacks, including in `--stream always` and buffer reads.
+  The streaming engine now fails closed on compressed paths instead of parsing
+  them as UTF-8 text. `/audit` enforces an 18 MiB request-body cap before
+  multipart parsing, a strict upload suffix allowlist (optionally `.gz`) and
+  64 MiB decompression cap per upload; `/predict` and `--scan` behaviour is
+  unchanged.
+- **`leaklens images` and `leaklens splits` accept `--fail-under N`.** The
+  two commands already printed a trust score but rejected the flag that gates
+  on it, so a CI job that wanted the threshold had to parse `--json`. They
+  still exit 1 on any finding and now also exit 1 when the score is below N,
+  as the main command does. A value outside 0-100 exits 2, `splits` still exits
+  2 when no audit could run, and without the flag the exit codes, the printed
+  score and the JSON payload are unchanged. Every finding these commands emit
+  today is `high`, so the score only falls below 100 together with a finding.
+- **The workspace scan refuses a dataset file instead of reading it as
+  source.** Naming `data.csv` as the scan path used to read the file as Python
+  text, find nothing and present a clean scan with one "file" done. The CLI
+  refuses that input; the workspace now does too, with the same wording and the
+  dataset-audit hint. Explicit `.py`, `.ipynb` and `.sql` files still scan,
+  whatever the case of the suffix.
+- **The optional AI layer now fails clearly on an unsupported scikit-learn.**
+  scikit-learn 1.10 removed `LogisticRegression(penalty=...)`, and the AI path
+  constructed that estimator eagerly, so a predictable version mismatch
+  surfaced as `LogisticRegression.__init__() got an unexpected keyword argument
+  'penalty'`. The library entry point now raises one `RuntimeError` naming the
+  supported range (`scikit-learn>=1.3,<1.10`) and the installed version before
+  any estimator is built, and the CLI prints that message. Ordinary scanning is
+  unchanged: findings, severity and exit code are untouched, and `--ai` remains
+  opt-in. The published `0.15.2` wheel predates the dependency cap; a release is
+  required for installed metadata to enforce the range.
+- **`--scan` refuses non-source files instead of auditing them as text.**
+  `leaklens --scan data.csv` used to read the dataset as Python source and print
+  `100/100` with "No leakage found", which looked like a clean audit. An explicit
+  `--scan` file must now be `.py`, `.ipynb` or `.sql` (case-insensitive); any
+  other file exits `2` with a message that says to pass the dataset as the first
+  argument. A folder with no source files still exits `0`, but the text output
+  now says no source files were scanned instead of "No leakage found", and the
+  JSON report gains a `scan` object (`targets`, `files`, `empty`) so a consumer
+  can tell an empty run from a completed clean audit. `scan` is additive and the
+  report-1 schema documents it.
+- **An unknown or missing dataset suffix is an error, not CSV.** A file such as
+  `data.txt` or an extensionless `dataset` was silently parsed as CSV, so a typo
+  or a binary file produced a confident-looking audit of the wrong data. The
+  reader now refuses any suffix outside
+  `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`, `.feather`, `.xlsx`
+  (optionally `.gz`, or a `.zip` archive holding one of them) and lists the
+  supported formats; legacy `.xls` gets the explicit "save it as .xlsx" hint.
+  This is an intentional behavior change: rename or convert the file, or pass a
+  supported suffix. Uppercase suffixes and compressed inner suffixes still
+  dispatch as before. There is deliberately no content sniffing to pick a
+  parser for an unknown suffix.
 - **A target rebuilt from two features is now reported as
   `target_composition`.** The Bike Sharing dataset is the classic case:
   `cnt = casual + registered`, so a model shown `casual` and `registered` is

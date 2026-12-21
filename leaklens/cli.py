@@ -39,6 +39,7 @@ from .report_schema import REPORT_SCHEMA_URL, report_schema
 from .scale import CancelToken, ScaleError, audit_large, streamable
 from .scale.budget import MIB
 from .scanner import SKIP, scan_path
+from .scanner import scan_targets as source_files
 
 _SEVERITY_COLORS = {
     "high": "\033[31m",
@@ -185,7 +186,9 @@ def _graph_completeness_reasons(scan_targets, findings, graph, *, sql=False):
         if not path.exists():
             reasons.append(f"source path was not found: {target}")
         elif path.is_dir() and not any(
-            item.is_file() and item.suffix in suffixes and not (SKIP & set(item.parts))
+            item.is_file()
+            and item.suffix.lower() in suffixes
+            and not (SKIP & set(item.parts))
             for item in path.rglob("*")
         ):
             reasons.append(f"no scannable source files under: {target}")
@@ -374,12 +377,20 @@ def images(argv) -> int:
         "--samples", type=int, default=5, help="number of example pairs to print"
     )
     p.add_argument("--json", action="store_true")
+    p.add_argument(
+        "--fail-under",
+        type=float,
+        metavar="N",
+        help="also exit 1 if the trust score is below N (0-100)",
+    )
     a = p.parse_args(argv)
 
     if not 0 <= a.max_distance <= 64:
         p.error("--max-distance must be between 0 and 64")
     if a.samples < 0:
         p.error("--samples must be non-negative")
+    if a.fail_under is not None and not 0 <= a.fail_under <= 100:
+        p.error("--fail-under must be between 0 and 100")
     # A missing folder used to scan as zero images and report a clean run.
     for label, value in (("train", a.train_dir), ("test", a.test_dir)):
         if not Path(value).is_dir():
@@ -446,7 +457,8 @@ def images(argv) -> int:
         if not audit.findings:
             print("No leakage found.")
 
-    return 1 if audit.findings else 0
+    below = a.fail_under is not None and rep["trust_score"] < a.fail_under
+    return 1 if audit.findings or below else 0
 
 
 def splits(argv) -> int:
@@ -468,10 +480,18 @@ def splits(argv) -> int:
         "--samples", type=int, default=5, help="number of example groups to print"
     )
     p.add_argument("--json", action="store_true")
+    p.add_argument(
+        "--fail-under",
+        type=float,
+        metavar="N",
+        help="also exit 1 if the trust score is below N (0-100)",
+    )
     a = p.parse_args(argv)
 
     if a.samples < 0:
         p.error("--samples must be non-negative")
+    if a.fail_under is not None and not 0 <= a.fail_under <= 100:
+        p.error("--fail-under must be between 0 and 100")
 
     from .image_splits import audit_splits
 
@@ -522,7 +542,8 @@ def splits(argv) -> int:
 
     if not audit.ok:
         return 2
-    return 1 if audit.findings else 0
+    below = a.fail_under is not None and rep["trust_score"] < a.fail_under
+    return 1 if audit.findings or below else 0
 
 
 def text(argv) -> int:
@@ -1194,7 +1215,10 @@ def main(argv=None) -> int:
     p.add_argument(
         "--scan",
         nargs="+",
-        help="file or folder of .py/.ipynb (and .sql with --sql) to scan",
+        help=(
+            "file or folder of .py/.ipynb (and .sql with --sql) to scan; "
+            "a dataset is passed positionally, not to --scan"
+        ),
     )
     p.add_argument(
         "--sql",
@@ -1498,12 +1522,16 @@ def main(argv=None) -> int:
         for path, sheet in ((a.train, a.sheet), (test_path, None)):
             if not path:
                 continue
-            code = _duplicate_header_guard(
-                path,
-                (target, time_col, group_col),
-                allow=a.allow_duplicate_headers,
-                sheet=sheet,
-            )
+            try:
+                code = _duplicate_header_guard(
+                    path,
+                    (target, time_col, group_col),
+                    allow=a.allow_duplicate_headers,
+                    sheet=sheet,
+                )
+            except (OSError, ValueError) as exc:
+                print(_read_error(path, exc), file=sys.stderr)
+                return 2
             if code:
                 return code
     if use_scale:
@@ -1716,8 +1744,26 @@ def main(argv=None) -> int:
                 p.error('install extras: pip install -e ".[arena]"')
             res = run_arena(tr, target, time_col, a.out, a.tracking_uri)
             rep["arena"] = res.round(4).to_dict("records")
+    scanned_files = 0
     for source in scan_targets:
+        target_path = Path(source)
+        if target_path.is_file() and target_path.suffix.lower() not in {
+            ".py",
+            ".ipynb",
+            ".sql",
+        }:
+            print(
+                f"leaklens: {source} is not a Python, notebook or SQL source file; "
+                "--scan reads source code. To audit a dataset, pass it as the "
+                f"first argument: leaklens {source} --target TARGET",
+                file=sys.stderr,
+            )
+            return 2
         try:
+            if target_path.is_file():
+                scanned_files += 1
+            elif target_path.is_dir():
+                scanned_files += len(source_files(source, sql=sql_settings))
             if sql_settings.enabled or str(source).lower().endswith(".sql"):
                 fs += scan_path(source, sql=sql_settings, target=target)
             else:
@@ -1815,6 +1861,12 @@ def main(argv=None) -> int:
         **rep,
         "findings": sections.findings,
     }
+    if scan_targets:
+        rep["scan"] = {
+            "targets": [str(item) for item in scan_targets],
+            "files": scanned_files,
+            "empty": scanned_files == 0,
+        }
     if policy_active:
         rep["policy"] = sections.policy
         if sections.resolved:
@@ -2311,7 +2363,13 @@ def main(argv=None) -> int:
                     if reason.startswith("no scannable source files under: "):
                         where = reason.split(": ", 1)[1]
                         print(f"No scannable source files under: {where}")
-            print("No leakage found.")
+            audited_input = "audit" in rep or "scale" in rep or a.pipeline
+            if scan_targets and scanned_files == 0 and not audited_input:
+                print(
+                    "No source files were scanned, so this is not a clean-audit result."
+                )
+            else:
+                print("No leakage found.")
         if res is not None:
             print(
                 f"\nArena ranked by {res.attrs['primary']} (auto-dropped: {', '.join(map(str, res.attrs['dropped'])) or 'none'})"

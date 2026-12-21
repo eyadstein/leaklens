@@ -929,6 +929,14 @@ def get_model(
     The cache is guarded because the public API may serve concurrent requests.
     """
 
+    from . import artifact
+
+    # A predictable version mismatch must never reach the eager estimator
+    # construction as a raw TypeError: 1.10 removed LogisticRegression(penalty).
+    problem = artifact.library_support_problem()
+    if problem:
+        raise RuntimeError(problem)
+
     global _cached, _runtime_cached
     with _lock:
         if not compare_candidates:
