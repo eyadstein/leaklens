@@ -3,15 +3,18 @@
 ## Unreleased
 
 - **`no_random_state` (low) now covers `torch.utils.data.random_split()` without
-  a generator.** A split drawn from torch's global RNG changes on every run, so
-  the scanner flags missing or `generator=None` calls in files that import
-  torch (bare, qualified, module-alias and import-alias forms), while ignoring
-  unrelated libraries' `random_split` and `*args`/`**kwargs` expansions that
-  might carry a generator. Explicit generators are clean, and a file-level
-  `torch.manual_seed(...)`, `seed_everything(...)` or `set_seed(...)` counts as
-  seeding the global generator; seeding a `torch.Generator()` instance does not.
-  The `--explain` advice now mentions the `random_split` generator. Recovered
-  from #559 (thanks @Hirata-Origami).
+  a confirmed generator.** A split drawn from torch's global RNG changes on
+  every run, so the scanner flags calls imported from torch (bare, qualified,
+  module-alias and import-alias forms) whose generator is missing, `None`, an
+  unknown variable, or hidden in a `*args`/`**kwargs` expansion. Explicit
+  `torch.Generator()` expressions (including simple same-scope assignments) are
+  clean. A `torch.manual_seed(...)`, `seed_everything(...)` or `set_seed(...)`
+  call only counts when it precedes the split on the same execution path, so
+  seeding after the split, in another function or in another branch does not
+  suppress the finding; seeding a `torch.Generator()` instance does not count as
+  a global seed. Unrelated libraries' `random_split` calls are ignored. The
+  `--explain` advice now mentions the `random_split` generator. Recovered from
+  #559 (thanks @Hirata-Origami).
 - **`--fail-on-empty-scan` turns a scan that read nothing into a CI failure.**
   A `--scan` folder with no source files already says so instead of reporting a
   clean audit, but it still exits `0`, so a mistyped or stale path passes CI. The

@@ -270,25 +270,215 @@ def _root_name(expr) -> str:
     return expr.id if isinstance(expr, ast.Name) else ""
 
 
-def _seeds_torch_globally(c, torch_aliases, manual_seed_aliases) -> bool:
-    """torch.manual_seed(...) or a seed_everything()/set_seed() helper: seeds the global generator."""
+def _execution_contexts(tree):
+    """Map calls/assignments to (scope, control-path) frames from module inward.
+
+    A seed or generator assignment only applies to a later call when both sit on
+    the same path (same function scope and same enclosing branches), so a seed in
+    an unrelated function, another branch or after the split is not assumed to
+    make the split reproducible.
+    """
+    contexts: dict[int, tuple] = {}
+    interesting = (ast.Call, ast.Assign, ast.AnnAssign, ast.NamedExpr)
+
+    def branch(frames, key):
+        scope, path = frames[-1]
+        return (*frames[:-1], (scope, (*path, key)))
+
+    def visit(node, frames):
+        if isinstance(node, interesting):
+            contexts[id(node)] = frames
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                visit(dec, frames)
+            args = node.args
+            defaults = list(args.defaults) + [
+                d for d in args.kw_defaults if d is not None
+            ]
+            for default in defaults:
+                visit(default, frames)
+            annotations = [
+                arg.annotation
+                for arg in (
+                    *args.posonlyargs,
+                    *args.args,
+                    *args.kwonlyargs,
+                    args.vararg,
+                    args.kwarg,
+                )
+                if arg is not None and arg.annotation is not None
+            ]
+            if node.returns is not None:
+                annotations.append(node.returns)
+            for annotation in annotations:
+                visit(annotation, frames)
+            inner = (*frames, (node, ()))
+            for stmt in node.body:
+                visit(stmt, inner)
+            return
+        if isinstance(node, ast.Lambda):
+            args = node.args
+            defaults = list(args.defaults) + [
+                d for d in args.kw_defaults if d is not None
+            ]
+            for default in defaults:
+                visit(default, frames)
+            visit(node.body, (*frames, (node, ())))
+            return
+        if isinstance(node, ast.ClassDef):
+            for dec in node.decorator_list:
+                visit(dec, frames)
+            for base in node.bases:
+                visit(base, frames)
+            for kw in node.keywords:
+                visit(kw.value, frames)
+            for stmt in node.body:
+                visit(stmt, frames)
+            return
+        if isinstance(node, ast.If):
+            visit(node.test, frames)
+            for stmt in node.body:
+                visit(stmt, branch(frames, (id(node), "body")))
+            for stmt in node.orelse:
+                visit(stmt, branch(frames, (id(node), "orelse")))
+            return
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+            if isinstance(node, ast.While):
+                visit(node.test, frames)
+            else:
+                visit(node.target, frames)
+                visit(node.iter, frames)
+            for stmt in node.body:
+                visit(stmt, branch(frames, (id(node), "body")))
+            for stmt in node.orelse:
+                visit(stmt, branch(frames, (id(node), "orelse")))
+            return
+        if isinstance(node, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+            for stmt in node.body:
+                visit(stmt, branch(frames, (id(node), "try")))
+            for i, handler in enumerate(node.handlers):
+                hbranch = branch(frames, (id(node), "handler", i))
+                if handler.type is not None:
+                    visit(handler.type, hbranch)
+                for stmt in handler.body:
+                    visit(stmt, hbranch)
+            for stmt in node.orelse:
+                visit(stmt, branch(frames, (id(node), "else")))
+            for stmt in node.finalbody:
+                visit(stmt, branch(frames, (id(node), "finally")))
+            return
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                visit(item.context_expr, frames)
+                if item.optional_vars is not None:
+                    visit(item.optional_vars, frames)
+            for stmt in node.body:
+                visit(stmt, branch(frames, (id(node), "body")))
+            return
+        if isinstance(node, ast.Match):
+            visit(node.subject, frames)
+            for i, case in enumerate(node.cases):
+                cbranch = branch(frames, (id(node), "case", i))
+                if case.guard is not None:
+                    visit(case.guard, cbranch)
+                for stmt in case.body:
+                    visit(stmt, cbranch)
+            return
+        if isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+        ):
+            visit(node.generators[0].iter, frames)
+            cbranch = branch(frames, (id(node), "comp"))
+            for i, gen in enumerate(node.generators):
+                if i:
+                    visit(gen.iter, cbranch)
+                visit(gen.target, cbranch)
+                for cond in gen.ifs:
+                    visit(cond, cbranch)
+            if isinstance(node, ast.DictComp):
+                visit(node.key, cbranch)
+                visit(node.value, cbranch)
+            else:
+                visit(node.elt, cbranch)
+            return
+        for child in ast.iter_child_nodes(node):
+            visit(child, frames)
+
+    visit(tree, ((None, ()),))
+    return contexts
+
+
+def _precedes(definition, use, contexts) -> bool:
+    """True when ``definition`` is guaranteed to run before ``use`` on the same path."""
+    d_frames = contexts.get(id(definition))
+    u_frames = contexts.get(id(use))
+    if not d_frames or not u_frames or len(d_frames) > len(u_frames):
+        return False
+    for (d_scope, d_path), (u_scope, u_path) in zip(d_frames, u_frames):
+        if d_scope is not u_scope or d_path != u_path:
+            return False
+    d_pos = (definition.lineno, definition.col_offset)
+    if len(d_frames) == len(u_frames):
+        return d_pos < (use.lineno, use.col_offset)
+    child_scope = u_frames[len(d_frames)][0]
+    return d_pos < (child_scope.lineno, child_scope.col_offset)
+
+
+def _assignment_defs(nodes) -> dict[str, list[tuple]]:
+    defs: dict[str, list[tuple]] = {}
+    for node in nodes:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    defs.setdefault(target.id, []).append((node, node.value))
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.value is not None
+        ) or (isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name)):
+            defs.setdefault(node.target.id, []).append((node, node.value))
+    return defs
+
+
+def _seeds_torch_globally(
+    c,
+    torch_aliases,
+    manual_seed_aliases,
+    global_seed_aliases,
+    module_aliases,
+    torch_star,
+) -> bool:
+    """A torch.manual_seed(...) or imported seed_everything()/set_seed() helper."""
     f = c.func
-    if isinstance(f, ast.Name) and (
-        f.id in manual_seed_aliases or f.id == "manual_seed"
-    ):
-        return True
+    if isinstance(f, ast.Name):
+        if f.id in manual_seed_aliases or f.id in global_seed_aliases:
+            return True
+        return torch_star and f.id == "manual_seed"
     if isinstance(f, ast.Attribute) and f.attr == "manual_seed":
-        return _root_name(f.value) in torch_aliases
-    return _name(c) in GLOBAL_SEEDERS
+        if isinstance(f.value, ast.Name):
+            return f.value.id in torch_aliases
+        if isinstance(f.value, ast.Attribute) and f.value.attr in {
+            "random",
+            "default_generator",
+        }:
+            return _root_name(f.value) in torch_aliases
+        return False
+    if isinstance(f, ast.Attribute) and f.attr in GLOBAL_SEEDERS:
+        return _root_name(f.value) in module_aliases
+    return False
 
 
-def _random_split_call(c, torch_aliases, random_split_aliases, foreign_random_splits):
-    """random_split imported from torch, bare when torch is imported, or called on a torch alias."""
+def _random_split_call(
+    c, torch_aliases, random_split_aliases, foreign_random_splits, torch_star
+):
+    """random_split imported from torch, or called on a torch module alias."""
     f = c.func
     if isinstance(f, ast.Name):
         if f.id in random_split_aliases:
             return True
-        return f.id == "random_split" and f.id not in foreign_random_splits
+        return (
+            torch_star and f.id == "random_split" and f.id not in foreign_random_splits
+        )
     return (
         isinstance(f, ast.Attribute)
         and f.attr == "random_split"
@@ -296,22 +486,100 @@ def _random_split_call(c, torch_aliases, random_split_aliases, foreign_random_sp
     )
 
 
-def _random_split_unseeded(c: ast.Call) -> bool:
-    """random_split(dataset, lengths) with no generator: the split comes from the global RNG.
-
-    generator is the third positional parameter. A *args/**kwargs expansion might carry it,
-    so assume it does (same rule as _has_seed). An explicit generator is the caller's choice
-    and is never flagged; only a missing generator or a literal generator=None is.
-    """
-    if any(isinstance(a, ast.Starred) for a in c.args):
-        return False
-    if any(kw.arg is None for kw in c.keywords):
-        return False
-    gen = c.args[2] if len(c.args) >= 3 else None
+def _explicit_generator(c: ast.Call):
+    """The explicit generator argument, or None when absent/uncertain via *args."""
     for kw in c.keywords:
         if kw.arg == "generator":
-            gen = kw.value
-    return gen is None or (isinstance(gen, ast.Constant) and gen.value is None)
+            return kw.value
+    if len(c.args) >= 3 and not any(isinstance(arg, ast.Starred) for arg in c.args[:3]):
+        return c.args[2]
+    return None
+
+
+def _is_generator_expr(
+    expr,
+    use_node,
+    contexts,
+    defs,
+    torch_aliases,
+    generator_aliases,
+    seen=frozenset(),
+) -> bool:
+    """True only for a recognisable torch.Generator expression or assignment."""
+    if isinstance(expr, ast.Name):
+        if expr.id in seen:
+            return False
+        candidates = [
+            (node, value)
+            for node, value in defs.get(expr.id, ())
+            if _precedes(node, use_node, contexts)
+        ]
+        if not candidates:
+            return False
+        node, value = max(
+            candidates, key=lambda item: (item[0].lineno, item[0].col_offset)
+        )
+        return _is_generator_expr(
+            value,
+            node,
+            contexts,
+            defs,
+            torch_aliases,
+            generator_aliases,
+            seen | {expr.id},
+        )
+    if isinstance(expr, ast.IfExp):
+        return _is_generator_expr(
+            expr.body, use_node, contexts, defs, torch_aliases, generator_aliases, seen
+        ) and _is_generator_expr(
+            expr.orelse,
+            use_node,
+            contexts,
+            defs,
+            torch_aliases,
+            generator_aliases,
+            seen,
+        )
+    if isinstance(expr, ast.Call):
+        f = expr.func
+        if isinstance(f, ast.Name) and f.id in generator_aliases:
+            return True
+        if isinstance(f, ast.Attribute):
+            if f.attr == "Generator" and _root_name(f.value) in torch_aliases:
+                return True
+            if f.attr == "manual_seed" and _is_generator_expr(
+                f.value,
+                expr,
+                contexts,
+                defs,
+                torch_aliases,
+                generator_aliases,
+                seen,
+            ):
+                return True
+    return False
+
+
+def _random_split_unseeded(
+    c: ast.Call,
+    contexts,
+    defs,
+    torch_aliases,
+    generator_aliases,
+) -> bool:
+    """random_split(dataset, lengths) with no recognisable generator.
+
+    generator is the third positional parameter. An explicit keyword or safe
+    positional generator counts only when it resolves to a torch.Generator();
+    literal None, unknown variables and *args/**kwargs expansions do not count
+    as seeded, to avoid silently suppressing genuine findings.
+    """
+    gen = _explicit_generator(c)
+    if gen is None:
+        return True
+    return not _is_generator_expr(
+        gen, c, contexts, defs, torch_aliases, generator_aliases
+    )
 
 
 def scan_source(src: str, label: str = "<src>", cells=None) -> list[Finding]:
@@ -359,8 +627,11 @@ def _scan_core(
 
     pandas_aliases, get_dummies_aliases = set(), set()
     torch_aliases, random_split_aliases, manual_seed_aliases = set(), set(), set()
+    generator_aliases, global_seed_aliases = set(), set()
     foreign_random_splits: set[str] = set()
+    module_aliases = set()
     imports_torch = False
+    torch_star = False
 
     for n in index.get(ast.Assign, ()):
         assigns.append(n)
@@ -380,22 +651,37 @@ def _scan_core(
                     get_dummies_aliases.add(al.asname or al.name)
         elif (n.module or "").split(".")[0] == "torch":
             imports_torch = True
+            module = n.module or ""
             for al in n.names:
+                if al.name == "*":
+                    torch_star = True
+                    continue
+                alias = al.asname or al.name
+                torch_aliases.add(alias)
                 if al.name == "random_split":
-                    random_split_aliases.add(al.asname or al.name)
-                elif al.name == "manual_seed":
-                    manual_seed_aliases.add(al.asname or al.name)
+                    random_split_aliases.add(alias)
+                elif al.name == "manual_seed" and module in {"torch", "torch.random"}:
+                    manual_seed_aliases.add(alias)
+                elif al.name == "Generator" and module == "torch":
+                    generator_aliases.add(alias)
+                if al.name in GLOBAL_SEEDERS:
+                    global_seed_aliases.add(alias)
         else:
             for al in n.names:
+                alias = al.asname or al.name
                 if al.name == "random_split":
-                    foreign_random_splits.add(al.asname or al.name)
+                    foreign_random_splits.add(alias)
+                if al.name in GLOBAL_SEEDERS:
+                    global_seed_aliases.add(alias)
     for n in index.get(ast.Import, ()):
         for al in n.names:
+            alias = al.asname or al.name.split(".")[0]
+            module_aliases.add(alias)
             if al.name == "pandas":
                 pandas_aliases.add(al.asname or "pandas")
             if al.name.split(".")[0] == "torch":
                 imports_torch = True
-                torch_aliases.add(al.asname or al.name.split(".")[0])
+                torch_aliases.add(alias)
 
     assigns.sort(key=lambda n: n.lineno)
 
@@ -420,12 +706,6 @@ def _scan_core(
     )
     tts_line = tts[0].lineno if tts else first
     full = set()
-    # imported module aliases (pd, np, ...) are not frames. Once one lands in
-    # `full`, every `pd.read_csv(...)` frame looks like it feeds the split.
-    module_aliases = set()
-    for n in index.get(ast.Import, ()):
-        for al in n.names:
-            module_aliases.add(al.asname or al.name.split(".")[0])
     if split_calls:
         for s in split_calls:
             if _name(s) == "train_test_split":
@@ -624,10 +904,25 @@ def _scan_core(
                     )
                 )
 
-    # random_split() draws from torch's global RNG unless given a generator, so a
-    # torch.manual_seed()/seed_everything() call anywhere in the file makes it reproducible.
-    torch_unseeded_global = imports_torch and not any(
-        _seeds_torch_globally(c, torch_aliases, manual_seed_aliases) for c in calls
+    # random_split() draws from torch's global RNG unless given a generator.
+    # Seeding only counts when it precedes the split on the same execution path.
+    contexts = _execution_contexts(tree) if imports_torch else {}
+    generator_defs = _assignment_defs(nodes) if imports_torch else {}
+    seed_calls = (
+        [
+            c
+            for c in calls
+            if _seeds_torch_globally(
+                c,
+                torch_aliases,
+                manual_seed_aliases,
+                global_seed_aliases,
+                module_aliases,
+                torch_star,
+            )
+        ]
+        if imports_torch
+        else []
     )
 
     for c in sorted(calls, key=lambda x: (x.lineno, x.col_offset)):
@@ -696,19 +991,27 @@ def _scan_core(
                 )
             )
         elif (
-            torch_unseeded_global
+            imports_torch
             and _random_split_call(
-                c, torch_aliases, random_split_aliases, foreign_random_splits
+                c,
+                torch_aliases,
+                random_split_aliases,
+                foreign_random_splits,
+                torch_star,
             )
-            and _random_split_unseeded(c)
+            and _random_split_unseeded(
+                c, contexts, generator_defs, torch_aliases, generator_aliases
+            )
+            and not any(_precedes(seed, c, contexts) for seed in seed_calls)
         ):
             out.append(
                 Finding(
                     "low",
                     "no_random_state",
                     loc(c.lineno),
-                    "random_split() without a generator: the split comes from torch's global RNG, "
-                    "so it differs on every run and results are not reproducible",
+                    "random_split() has no confirmed torch.Generator: the split can use "
+                    "torch's global RNG, so it may differ on every run and results are "
+                    "not reproducible",
                     stable_key=keys[id(c)],
                 )
             )
