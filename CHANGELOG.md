@@ -8,6 +8,25 @@
   `/audit`, with the same 8 MiB source and 64 MiB decompressed upload caps.
   Corrupt, ambiguous or unsupported archives show a clean input error and are
   never parsed as CSV.
+- **`no_random_state` (low) now covers `torch.utils.data.random_split()` without
+  a confirmed generator.** This is a low-severity reproducibility advisory, not a
+  leakage finding: a split drawn from torch's global RNG changes on every run, so
+  the scanner flags calls imported from torch (bare, qualified, module-alias and
+  import-alias forms) whose generator is missing, `None`, an unknown variable, or
+  hidden in a `*args`/`**kwargs` expansion. Explicit `torch.Generator()`
+  expressions are clean when they resolve through enclosing scopes without
+  shadowing or conditional rebinding. A direct `torch.manual_seed(...)` call, or
+  a locally defined `seed_everything(...)`/`set_seed(...)` helper whose body
+  statically and unconditionally calls a torch global seeder, only counts when it
+  precedes the split on the same execution path. Imported or unresolved helpers
+  are not assumed to seed torch; helpers that only seed Python's `random` or
+  NumPy, seed a `torch.Generator()` instance, or use a CUDA-only generator do not
+  count as a global seed. Seeding after the split, conditionally, in another
+  function or in another branch does not suppress the finding. Unrelated
+  libraries' `random_split` calls are ignored. This is a lightweight static AST
+  check, not full Python dataflow or type inference. The `--explain` advice now
+  mentions the `random_split` generator. Recovered from #559 (thanks
+  @Hirata-Origami).
 - **`--fail-on-empty-scan` turns a scan that read nothing into a CI failure.**
   A `--scan` folder with no source files already says so instead of reporting a
   clean audit, but it still exits `0`, so a mistyped or stale path passes CI. The

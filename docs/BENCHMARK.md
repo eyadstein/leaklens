@@ -81,7 +81,7 @@ These cases cover detection rules added after the original regression baseline.
 
 ## Reproducibility checks
 
-Low-severity reproducibility cases (issue #13): 19/19 correct; 0 misclassified.
+Low-severity reproducibility cases (issue #13): 23/23 correct; 0 misclassified.
 
 ## Misclassified cases
 

@@ -785,7 +785,7 @@ Split time-ordered data chronologically (shuffle=False, or a time-based split) s
 - Introduced: 0.13.0
 - Anchor: `#no_random_state`
 
-Record the run's randomness and determinism settings: a seed wherever randomness enters (seed=<int> in PyTorch/Lightning, seed_everything, set_random_seed, or random_state=<int> in scikit-learn/XGBoost/LightGBM), deterministic-algorithm flags (torch.use_deterministic_algorithms, enable_op_determinism) when mixed precision or distributed training is used, and the precision/topology itself (precision, strategy, devices) in the pipeline metadata so the same run can be compared.
+Record the run's randomness and determinism settings: a seed wherever randomness enters (seed=<int> in PyTorch/Lightning, seed_everything, set_random_seed, or random_state=<int> in scikit-learn/XGBoost/LightGBM), deterministic-algorithm flags (torch.use_deterministic_algorithms, enable_op_determinism) when mixed precision or distributed training is used, and the precision/topology itself (precision, strategy, devices) in the pipeline metadata so the same run can be compared. For torch.utils.data.random_split(), pass generator=torch.Generator().manual_seed(<int>) or call torch.manual_seed(<int>) first.
 
 ### no_stratify
 
