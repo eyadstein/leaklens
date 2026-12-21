@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The Streamlit UI accepts gzip and ZIP dataset uploads.** The three dataset
+  uploaders (training, optional test and arena) now accept `.csv`, `.gz` and
+  `.zip` and read them through the same bounded archive reader as the CLI and
+  `/audit`, with the same 8 MiB source and 64 MiB decompressed upload caps.
+  Corrupt, ambiguous or unsupported archives show a clean input error and are
+  never parsed as CSV.
 - **`no_random_state` (low) now covers `torch.utils.data.random_split()` without
   a confirmed generator.** A split drawn from torch's global RNG changes on
   every run, so the scanner flags calls imported from torch (bare, qualified,
