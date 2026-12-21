@@ -17,13 +17,18 @@ import io
 import json
 import re
 import unicodedata
-import zipfile
 from dataclasses import dataclass, field
 from typing import Any
 
 import pandas as pd
 
-from .readers import DatasetLimitError, read_dataset
+from .archive import (
+    ArchiveFormatError,
+    ArchiveLimits,
+    DatasetLimitError,
+    zip_summary,
+)
+from .readers import read_dataset
 
 # suffix -> (human format, optional module needed, extra that provides it)
 SUPPORTED_FORMATS: dict[str, tuple[str, str | None, str | None]] = {
@@ -230,31 +235,30 @@ def _looks_like_json(data: bytes) -> tuple[bool, str]:
 def _looks_like_xlsx(data: bytes, limits: GuardLimits) -> tuple[bool, str]:
     if not data.startswith(b"PK\x03\x04"):
         return False, "an .xlsx file must be a ZIP container"
+    archive_limits = ArchiveLimits(
+        max_source_bytes=limits.max_bytes,
+        max_uncompressed_bytes=limits.max_uncompressed_bytes,
+        max_members=limits.max_zip_entries,
+    )
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            infos = zf.infolist()
-            if len(infos) > limits.max_zip_entries:
-                return False, "the workbook contains too many archive entries"
-            total = 0
-            names: set[str] = set()
-            for info in infos:
-                name = info.filename
-                if name.startswith(("/", "\\")) or ".." in name.replace(
-                    "\\", "/"
-                ).split("/"):
-                    return False, "the workbook contains an unsafe archive path"
-                if info.flag_bits & 0x1:
-                    return False, "encrypted workbooks are not supported"
-                total += info.file_size
-                if total > limits.max_uncompressed_bytes:
-                    return False, "the workbook expands beyond the decompression limit"
-                names.add(name)
-            if "[Content_Types].xml" not in names or not any(
-                name.startswith("xl/") for name in names
-            ):
-                return False, "the ZIP container is not an Excel workbook"
-    except (zipfile.BadZipFile, OSError):
+        _, names = zip_summary(data, "workbook.xlsx", archive_limits)
+    except DatasetLimitError as exc:
+        message = str(exc)
+        if "encrypted" in message:
+            return False, "encrypted workbooks are not supported"
+        if "unsafe" in message or "traversal" in message or "outside" in message:
+            return False, "the workbook contains an unsafe archive path"
+        if "decompression" in message or "ratio" in message:
+            return False, "the workbook expands beyond the decompression limit"
+        if "entries" in message or "members" in message:
+            return False, "the workbook contains too many archive entries"
+        return False, "the workbook archive is unsafe"
+    except ArchiveFormatError:
         return False, "the workbook is corrupt"
+    if "[Content_Types].xml" not in names or not any(
+        name.startswith("xl/") for name in names
+    ):
+        return False, "the ZIP container is not an Excel workbook"
     return True, ""
 
 
@@ -505,6 +509,11 @@ def read_guarded_dataset(
             io.BytesIO(upload.data),
             upload.filename,
             max_rows=limits.max_rows,
+            archive_limits=ArchiveLimits(
+                max_source_bytes=limits.max_bytes,
+                max_uncompressed_bytes=limits.max_uncompressed_bytes,
+                max_members=limits.max_zip_entries,
+            ),
         )
     except DatasetLimitError as exc:
         raise UploadRejected(str(exc), 413, "dataset_limit") from None

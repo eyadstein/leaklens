@@ -2,17 +2,20 @@ from __future__ import annotations
 
 import csv
 import functools
-import gzip
 import importlib.util
-import io
 import os
-import zipfile
 
 import pandas as pd
 
-
-class DatasetLimitError(ValueError):
-    """Raised when an uploaded dataset exceeds row or decompressed-size limits."""
+from .archive import (
+    DEFAULT_LIMITS,
+    ArchiveFormatError,
+    DatasetLimitError,
+    check_zip_entry_path,
+    open_archive,
+    read_header_line,
+)
+from .archive import suffix as archive_suffix
 
 
 class SheetSelectionError(ValueError):
@@ -69,7 +72,7 @@ _FORMATS = {
 }
 
 
-MAX_CONTAINER_UNCOMPRESSED_BYTES = 256 * 1024 * 1024  # 256 MiB
+MAX_CONTAINER_UNCOMPRESSED_BYTES = DEFAULT_LIMITS.max_uncompressed_bytes  # 256 MiB
 
 
 def _available(module: str) -> bool:
@@ -85,56 +88,66 @@ def _suffix(source, name) -> str:
     ext = text[dot:].lower()
     if ext == ".gz":
         # data.json.gz is JSON, not CSV: keep the inner suffix so dispatch and
-        # nrows behave, and let pandas infer the gzip layer from the path.
+        # nrows behave, and let the archive layer unwrap the gzip stream.
         inner_dot = text[:dot].rfind(".")
         if inner_dot > slash:
             return text[inner_dot:dot].lower() + ext
     return ext
 
 
-def _header_line(source, name=None):
-    """First line of a text dataset, un-gzipping one layer when present."""
-    ext = _suffix(source, name)
+def _inner_suffix(ext: str) -> str:
+    while ext.endswith(".gz"):
+        ext = ext[:-3]
+    return ext
+
+
+def _check_zip_entry_path(filename: str, name: str) -> None:
+    check_zip_entry_path(filename, name)
+
+
+def _header_line(source, name=None, archive_limits=None):
+    """Bounded first line of a text dataset through the archive boundary."""
+    limits = archive_limits or DEFAULT_LIMITS
+    display = name or (
+        os.fspath(source)
+        if isinstance(source, (str, os.PathLike))
+        else getattr(source, "name", "upload") or "upload"
+    )
     try:
-        if isinstance(source, (str, os.PathLike)):
-            path = os.fspath(source)
-            if ext.endswith(".gz"):
-                with gzip.open(path, "rb") as fh:
-                    return fh.readline()
-            with open(path, "rb") as fh:
-                return fh.readline()
-        if isinstance(source, (bytes, bytearray, memoryview)):
-            data = bytes(source)
-        elif hasattr(source, "getvalue"):
-            data = bytes(source.getvalue())
-        else:
-            return None
-        if data[:2] == b"\x1f\x8b":
-            with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
-                return gz.readline()
-        return data.partition(b"\n")[0]
-    except (OSError, EOFError):
+        with open_archive(source, display, limits, seekable=False) as view:
+            leaf_ext = archive_suffix(view.name)
+            if leaf_ext not in {".csv", ".tsv"}:
+                return None
+            return read_header_line(
+                view.file, display, limits.max_header_bytes, limits.chunk_bytes
+            )
+    except DatasetLimitError:
+        raise
+    except (ArchiveFormatError, OSError, ValueError, EOFError):
         return None
 
 
-def _excel_header(source, sheet=None):
+def _excel_header(source, sheet=None, archive_limits=None):
     """Header cells of the selected sheet, or None when it cannot be read."""
     try:
         import openpyxl
     except ImportError:
         return None
+    limits = archive_limits or DEFAULT_LIMITS
+    display = getattr(source, "name", None) or "workbook.xlsx"
     try:
-        if hasattr(source, "seek"):
-            source.seek(0)
-        workbook = openpyxl.load_workbook(source, read_only=True, data_only=True)
-        try:
-            names = list(workbook.sheetnames)
-            if not names:
-                return None
-            chosen = _match_sheet(names, sheet) if sheet is not None else names[0]
-            row = next(workbook[chosen].iter_rows(max_row=1, values_only=True), None)
-        finally:
-            workbook.close()
+        with open_archive(source, display, limits, seekable=True) as view:
+            workbook = openpyxl.load_workbook(view.file, read_only=True, data_only=True)
+            try:
+                names = list(workbook.sheetnames)
+                if not names:
+                    return None
+                chosen = _match_sheet(names, sheet) if sheet is not None else names[0]
+                row = next(
+                    workbook[chosen].iter_rows(max_row=1, values_only=True), None
+                )
+            finally:
+                workbook.close()
     except Exception:  # noqa: BLE001 - the real reader reports the parse error
         return None
     if row is None:
@@ -142,7 +155,7 @@ def _excel_header(source, sheet=None):
     return ["" if cell is None else str(cell) for cell in row]
 
 
-def duplicate_header_positions(source, name=None, sheet=None):
+def duplicate_header_positions(source, name=None, sheet=None, *, archive_limits=None):
     """Original labels that occur more than once, with their 0-based positions.
 
     pandas silently renames a repeated CSV/TSV/XLSX header (``a`` becomes
@@ -151,10 +164,10 @@ def duplicate_header_positions(source, name=None, sheet=None):
     Formats with inherently unique keys, and undecodable headers, return ``{}``.
     """
     ext = _suffix(source, name)
-    inner = ext.removesuffix(".gz")
+    inner = _inner_suffix(ext)
     labels = None
     if inner in {".csv", ".tsv"}:
-        line = _header_line(source, name)
+        line = _header_line(source, name, archive_limits)
         if line is None:
             return {}
         try:
@@ -168,7 +181,7 @@ def duplicate_header_positions(source, name=None, sheet=None):
         except (csv.Error, StopIteration):
             return {}
     elif inner == ".xlsx":
-        labels = _excel_header(source, sheet)
+        labels = _excel_header(source, sheet, archive_limits)
     if not labels:
         return {}
     positions = {}
@@ -177,224 +190,99 @@ def duplicate_header_positions(source, name=None, sheet=None):
     return {label: seen for label, seen in positions.items() if len(seen) > 1}
 
 
-def _iter_file(source):
-    """Yield every byte a file-like (or path) source would expose, bounded.
-
-    For in-memory buffers this slices the underlying bytearray without
-    copying the whole archive. For real file objects we stream, but the
-    caller here guarantees bounded size via MAX_CONTAINER_UNCOMPRESSED_BYTES
-    accounting against the same cap, not by loading 256 MiB into memory.
-    """
-    if isinstance(source, (bytes, bytearray, memoryview)):
-        yield bytes(source)
-        return
-    if hasattr(source, "getvalue"):
-        try:
-            raw = source.getvalue()  # type: ignore[no-any-return]
-            if isinstance(raw, (bytes, bytearray)):
-                yield bytes(raw)
-                return
-        except Exception:  # noqa: BLE001
-            return
-    if hasattr(source, "read"):
-        try:
-            pos = source.tell()  # type: ignore[attr-defined]
-            chunk_size = 262_144
-            while True:
-                chunk = source.read(chunk_size)
-                if not chunk:
-                    break
-                if isinstance(chunk, str):
-                    chunk = chunk.encode()
-                yield bytes(chunk)
-            source.seek(pos)
-        except Exception:  # noqa: BLE001
-            return
-
-
-def _check_zip_entry_path(filename: str, name: str) -> None:
-    if filename.startswith(("/", "\\")) or (len(filename) > 2 and filename[1:2] == ":"):
-        raise DatasetLimitError(
-            f"archive entry outside extraction root: {name}:{filename}"
-        )
-    if ".." in filename.replace("\\", "/").split("/"):
-        raise DatasetLimitError(f"archive entry traversal: {name}:{filename}")
-
-
-def _check_zip_container(data: bytes, name: str) -> None:
-    if data[:2] != b"PK":
-        return
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            total = 0
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                total += info.file_size
-                if total > MAX_CONTAINER_UNCOMPRESSED_BYTES:
-                    raise DatasetLimitError(
-                        f"archive too large (>256 MiB decompressed): {name}"
-                    )
-                _check_zip_entry_path(info.filename, name)
-    except zipfile.BadZipFile:
-        return
-    except DatasetLimitError:
-        raise
-    except Exception:  # noqa: BLE001 - let the real parser report the error
-        return
-
-
-def _decompress_bounded(data: bytes, name: str, budget: int) -> tuple[bytes, int]:
-    out = bytearray()
-    # Bounded streaming decompression -- never call gzip.decompress()
-    # which would materialize the full expansion before checking.
-    stream = data
-    layers = 0
-    while stream[:2] == b"\x1f\x8b" and layers < 5:
-        layers += 1
-        with gzip.GzipFile(fileobj=io.BytesIO(stream)) as gz:
-            layer_out = bytearray()
-            while True:
-                chunk = gz.read(1_048_576)
-                if not chunk:
-                    break
-                layer_out.extend(chunk)
-                if len(layer_out) > budget:
-                    raise DatasetLimitError(
-                        f"gzip archive too large (>256 MiB decompressed): {name}"
-                    )
-        if layer_out[:2] != b"\x1f\x8b":
-            out.extend(layer_out)
-            break
-        out.extend(layer_out)
-        stream = bytes(layer_out)
-    return bytes(out), len(out)
-
-
-def _check_gzip_container(data: bytes, name: str) -> None:
-    if data[:2] != b"\x1f\x8b":
-        return
-    try:
-        total = 0
-        stream = data
-        layers = 0
-        while stream[:2] == b"\x1f\x8b" and layers < 5:
-            layers += 1
-            layer_out = bytearray()
-            with gzip.GzipFile(fileobj=io.BytesIO(stream)) as gz:
-                while True:
-                    chunk = gz.read(1_048_576)
-                    if not chunk:
-                        break
-                    layer_out.extend(chunk)
-                    if total + len(layer_out) > MAX_CONTAINER_UNCOMPRESSED_BYTES:
-                        raise DatasetLimitError(
-                            f"gzip archive too large (>256 MiB decompressed): {name}"
-                        )
-            total += len(layer_out)
-            if len(layer_out) < 2 or layer_out[:2] != b"\x1f\x8b":
-                break
-            stream = bytes(layer_out)
-    except DatasetLimitError:
-        raise
-    except Exception:  # noqa: BLE001
-        return
-
-
-def read_dataset(source, name=None, max_rows=None, sheet=None):
+def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits=None):
     """Read a dataset from a path or an in-memory buffer, dispatching on suffix.
 
-    An unknown or missing suffix falls back to CSV, which is what the CLI has
-    always done for extensionless input. Optional formats raise ImportError
-    naming the extra that provides them instead of a bare pandas error.
-    ``sheet`` selects an Excel worksheet by name (default: the first sheet).
+    An unknown or missing suffix falls back to CSV.  Compressed containers are
+    opened through :mod:`leaklens.archive`, validated before pandas sees them
+    and bounded by explicit source, decompression, ratio, nesting and member
+    limits.  Optional formats raise ImportError naming the extra that provides
+    them.  ``sheet`` selects an Excel worksheet by name (default: the first).
 
-    Compressed containers (ZIP/gzip, which covers xlsx) are validated
-    before pandas reads them on every call path, whether or not
-    ``max_rows`` is supplied -- CLI and API inputs are both checked. When
-    ``max_rows`` is also set, text formats are additionally read with
-    ``nrows`` so a small compressed upload cannot expand into an
-    unbounded DataFrame. Exceeding a limit raises :class:`DatasetLimitError`.
+    When ``max_rows`` is set, text formats are read with ``nrows`` and the
+    resulting frame is checked again.  Exceeding a limit raises
+    :class:`DatasetLimitError`; malformed/unsafe archives raise
+    :class:`ArchiveFormatError`.
     """
+    limits = archive_limits or DEFAULT_LIMITS
     ext = _suffix(source, name)
-    inner = ext.removesuffix(".gz")
-    reader, module, extra = _FORMATS.get(ext) or _FORMATS.get(inner) or _FORMATS[".csv"]
+    requested_inner = _inner_suffix(ext)
+    _, module, extra = (
+        _FORMATS.get(requested_inner) or _FORMATS.get(ext) or _FORMATS[".csv"]
+    )
     if module and not _available(module):
         raise ImportError(
             f'{ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
         )
-    if sheet is not None and inner != ".xlsx":
+    if sheet is not None and requested_inner != ".xlsx":
         raise SheetSelectionError("--sheet only applies to .xlsx input")
-    read_kwargs = {"sheet": sheet} if inner == ".xlsx" and sheet is not None else {}
     display_name = name or (
         os.fspath(source)
         if isinstance(source, (str, os.PathLike))
         else getattr(source, "name", "upload") or "upload"
     )
-    _check_stream_zip_and_gzip(source, display_name)
-    if inner in {".jsonl", ".ndjson"}:
-        try:
-            if max_rows is None:
-                return reader(source, lines=True)
-            df = reader(source, lines=True, nrows=max_rows + 1)
-        except ValueError as exc:
-            raise ValueError(f"malformed JSON Lines input: {display_name}") from exc
-        if max_rows is not None and len(df) > max_rows:
-            raise DatasetLimitError(f"too many rows (> {max_rows:,}): {display_name}")
-        return df
-    if max_rows is None:
-        return reader(source, **read_kwargs)
-    effective = inner if inner in _FORMATS else ".csv"
-    if effective == ".csv":
-        df = reader(source, nrows=max_rows + 1, **read_kwargs)
-    elif effective == ".json":
-        # pd.read_json supports nrows= only with lines=True, which would
-        # reject the default record-oriented JSON the API supports. Read
-        # fully and check length after; the 8 MiB upload cap bounds this.
-        df = reader(source, **read_kwargs)
-    else:
-        df = reader(source, **read_kwargs)
-    if len(df) > max_rows:
-        raise DatasetLimitError(f"too many rows (> {max_rows:,}): {name or 'upload'}")
-    return df
+    with open_archive(source, display_name, limits, seekable=True) as view:
+        leaf_name = view.name
+        leaf_ext = archive_suffix(leaf_name)
+        reader, module, extra = _FORMATS.get(leaf_ext) or _FORMATS[".csv"]
+        if module and not _available(module):
+            raise ImportError(
+                f'{leaf_ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
+            )
 
+        def tagged(frame):
+            # The archive layer reports renamed containers; keep the note with
+            # the frame instead of printing from deep inside a reader.
+            if view.stats.warnings:
+                frame.attrs["archive_warnings"] = list(view.stats.warnings)
+            return frame
 
-def _check_stream_zip_and_gzip(source, name: str) -> None:
-    """Run ZIP/gzip container checks without loading the whole archive twice."""
-    if isinstance(source, (str, os.PathLike)):
-        try:
-            with open(os.fspath(source), "rb") as fh:
-                prefix = fh.read(2)
-                fh.seek(0)
-                if prefix[:2] == b"PK":
-                    with zipfile.ZipFile(fh) as zf:
-                        total = 0
-                        for info in zf.infolist():
-                            if info.is_dir():
-                                continue
-                            total += info.file_size
-                            if total > MAX_CONTAINER_UNCOMPRESSED_BYTES:
-                                raise DatasetLimitError(
-                                    f"archive too large (>256 MiB decompressed): {name}"
-                                )
-                            _check_zip_entry_path(info.filename, name)
-                elif prefix[:2] == b"\x1f\x8b":
-                    with gzip.GzipFile(fileobj=fh) as gz:
-                        total = 0
-                        while True:
-                            chunk = gz.read(1_048_576)
-                            if not chunk:
-                                break
-                            total += len(chunk)
-                            if total > MAX_CONTAINER_UNCOMPRESSED_BYTES:
-                                raise DatasetLimitError(
-                                    f"gzip archive too large (>256 MiB decompressed): {name}"
-                                )
-        except DatasetLimitError:
-            raise
-        except Exception:  # noqa: BLE001 - let pandas report the real error
-            return
-        return
-    for data in _iter_file(source):
-        _check_zip_container(data, name)
-        _check_gzip_container(data, name)
+        read_kwargs = (
+            {"sheet": sheet} if leaf_ext == ".xlsx" and sheet is not None else {}
+        )
+        if leaf_ext in {".csv", ".tsv", ""}:
+            read_header_line(
+                view.file,
+                display_name,
+                limits.max_header_bytes,
+                limits.chunk_bytes,
+            )
+            view.file.seek(0)
+        if leaf_ext in {".jsonl", ".ndjson"}:
+            try:
+                if max_rows is None:
+                    return tagged(reader(view.file, lines=True))
+                df = reader(view.file, lines=True, nrows=max_rows + 1)
+            except ValueError as exc:
+                raise ValueError(f"malformed JSON Lines input: {display_name}") from exc
+            if max_rows is not None and len(df) > max_rows:
+                raise DatasetLimitError(
+                    f"too many rows (> {max_rows:,}): {display_name}"
+                )
+            return tagged(df)
+        if leaf_ext == ".xlsx":
+            try:
+                df = reader(view.file, **read_kwargs)
+            except (DatasetLimitError, SheetSelectionError, ImportError):
+                raise
+            except Exception as exc:  # noqa: BLE001 - clean archive error contract
+                raise ArchiveFormatError(
+                    f"{display_name}: corrupt .xlsx archive data: {exc}"
+                ) from None
+            if max_rows is not None and len(df) > max_rows:
+                raise DatasetLimitError(
+                    f"too many rows (> {max_rows:,}): {display_name}"
+                )
+            return tagged(df)
+        if max_rows is None:
+            return tagged(reader(view.file, **read_kwargs))
+        if leaf_ext == ".csv":
+            df = reader(view.file, nrows=max_rows + 1, **read_kwargs)
+        else:
+            # JSON, TSV, Parquet and Feather readers do not all honour nrows.
+            df = reader(view.file, **read_kwargs)
+        if len(df) > max_rows:
+            raise DatasetLimitError(
+                f"too many rows (> {max_rows:,}): {name or 'upload'}"
+            )
+        return tagged(df)

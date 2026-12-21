@@ -65,6 +65,7 @@ from ..leakage import (
     group_risk_finding,
     id_like_finding,
     near_duplicate_finding,
+    normalized_labels,
     single_feature_leaks,
     split_overlap_finding,
     target_composition_leaks,
@@ -407,7 +408,7 @@ def _train_pass(
             class_file.append(_class_labels(chunk[target]))
         if shared_file is not None:
             shared_file.append(_hash_frame(chunk, plan.shared))
-            labels = _hash_series(chunk[target].astype(str))
+            labels = _hash_series(normalized_labels(chunk[target]))
             label_file.append(labels)
             if feature_file is not None:
                 features = _hash_frame(chunk, plan.features)
@@ -519,7 +520,7 @@ def _test_pass(
                 values = chunk[plan.target]
                 labelled = hit & values.notna().to_numpy(dtype=bool)
                 if labelled.any():
-                    labels = _hash_series(values[labelled].astype(str))
+                    labels = _hash_series(normalized_labels(values[labelled]))
                     pair_file.append(pair_key(features[labelled], labels))
         if group_file is not None:
             series = chunk[plan.group]
