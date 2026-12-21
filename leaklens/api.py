@@ -108,6 +108,14 @@ class UploadLimits:
     MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024  # 64 MiB after decompression
     MAX_ROWS = 50_000
 
+    @classmethod
+    def archive_limits(cls) -> ArchiveLimits:
+        """Single source of truth for upload archive bounds (API and Streamlit UI)."""
+        return ArchiveLimits(
+            max_source_bytes=cls.MAX_BYTES,
+            max_uncompressed_bytes=cls.MAX_UNCOMPRESSED_BYTES,
+        )
+
 
 MAX_REQUEST_BYTES = UploadLimits.MAX_BYTES * 2 + 2 * 1024 * 1024
 _ALLOWED_UPLOAD_SUFFIXES = frozenset(
@@ -371,10 +379,7 @@ async def audit_csv(
         _validate_upload_name(file_name)
         raw = await _read_bounded(file, file_name)
         _check_upload(file_name, raw)
-        audit_archive_limits = ArchiveLimits(
-            max_source_bytes=UploadLimits.MAX_BYTES,
-            max_uncompressed_bytes=UploadLimits.MAX_UNCOMPRESSED_BYTES,
-        )
+        audit_archive_limits = UploadLimits.archive_limits()
         positions = duplicate_header_positions(
             io.BytesIO(raw), file_name, archive_limits=audit_archive_limits
         ).get(target)
