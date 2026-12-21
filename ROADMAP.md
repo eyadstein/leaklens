@@ -139,28 +139,29 @@ Work that is merged, tested, and (unless marked unreleased) present in `0.15.2`.
 - **Branch protection is enforced (Phase 45).** `main` requires a pull request,
   admin enforcement, no force pushes and no deletions, with the existing required
   checks kept. Evidence and any remaining owner step are recorded with the phase.
-- **Adoption measurement, due 2026-12-15 (PENDING).** The 0.15.2 release and the
-  article publications fall inside the window. Procedure, record format and
-  comparison rules are in [docs/ADOPTION.md](docs/ADOPTION.md); no result is
+- **Adoption measurement (2026-12-15 checkpoint, PENDING).** The 0.15.2 release
+  and the article publications fall inside the window. Procedure, record format
+  and comparison rules are in [docs/ADOPTION.md](docs/ADOPTION.md); no result is
   recorded before the run. Phase 50 re-validated every step of the procedure and
-  captured a dated pre-checkpoint probe; the checkpoint itself is still pending
+  captured a dated pre-checkpoint probe; the checkpoint itself remains pending
   and no number was projected.
 - **Empty-scan strictness (Phase 50).** The opt-in `--fail-on-empty-scan` (PR
   #666, stacked on #663) makes a `--scan` run that read no source files exit `1`
   instead of passing CI; without the flag the exit code, score and output are
   unchanged. Blocked on review of #663, which supplies the scan accounting.
-- **Review queue (Phase 50).** All seven open PRs were re-audited at their
-  actual heads on 2026-12-14. Six are green and need one independent approval;
-  #658 still has reproduced defects, and #663 gained a one-line documentation
-  correction during the re-review.
+- **Review queue (Phase 50).** Open pull requests are reviewed at their actual
+  heads, and each merge needs green required checks and one independent approval.
+  A branch based on an older `main` is refreshed before review rather than judged
+  from its stale base. The Phase 50 review found reproduced archive-input defects
+  in #658; remaining open PRs are tracked in their own review threads.
 - **PR #658 review** (`feat(data): support gzip and zip compressed CSV input`).
   Head `f3e77f3`, `CHANGES_REQUESTED`, unchanged since 2026-12-09 (re-read
-  2026-12-14) and still based on a main before `0.15.2`. The branch needs a merge
-  with current `main` before it can be approved. Phase 50 reproduced four
-  defects: a valid CSV that starts with `PK` is rejected as a ZIP, every gzip
-  read allocates about 272 MiB, the changelog entry sits under the released
-  `0.15.2`, and a ZIP that holds only a README is read as a table. Recorded as an
-  unpublished review recommendation. Not merged.
+  2026-12-14) and predates the bounded archive reader added in #671. The branch
+  needs a merge with current `main` before it can be approved. Phase 50
+  reproduced four defects: a valid CSV that starts with `PK` is rejected as a
+  ZIP, every gzip read allocates about 272 MiB, the changelog entry sits under
+  the released `0.15.2`, and a ZIP that holds only a README is read as a table.
+  Recorded as an unpublished review recommendation. Not merged.
 
 ## 3. Planned workstreams
 
@@ -188,9 +189,10 @@ call.
   use linear regression), so the miss is structural rather than a threshold
   setting. An Adult `--test` run reported a high `feature_overlap`; the overlap
   is real but the conflicting-label evidence comes from the published test
-  file's trailing-dot labels (`>50K.` versus `>50K`), so manual review reads the
-  severity as a false positive. Results are recorded with the phase; nothing
-  here is an accuracy claim for other datasets.
+  file's trailing-dot labels (`>50K.` versus `>50K`), so manual review read the
+  severity as a false positive; the label-normalization fix merged in #668 now
+  treats those variants as the same class. Results are recorded with the phase;
+  nothing here is an accuracy claim for other datasets.
 - **Done when:** the negative controls are clean, the documented limits match
   observed behaviour, and a reviewer other than the author signs off. The
   independent sign-off is still missing.
@@ -223,11 +225,12 @@ call.
 - **Done when:** a tutorial starts from a failing CI run and ends at a passing
   one, and a new user completes it without maintainer help. (The tutorial half is
   done; whether a new user completes it unaided still needs a human trial.)
-- **Phase 50:** the first-run and README material now separates the five possible
+- **Phase 50 proposals (open PRs):** #666 proposes separating the five possible
   outcomes of a run — completed clean audit, completed audit with findings, no
   source files scanned, invalid or unsupported input, and a failed audit — and
-  documents the opt-in `--fail-on-empty-scan` CI example. The workspace names the
-  dataset-audit panel when a dataset is passed to a source scan.
+  documenting the opt-in `--fail-on-empty-scan` CI example. #664 proposes naming
+  the dataset-audit panel when a dataset is passed to a source scan. These remain
+  proposals until their PRs merge.
 
 ### R4 — Adoption and community
 
@@ -237,11 +240,10 @@ call.
 - Keep downloads, visitors and users distinct.
 - Improve feedback and contribution paths.
 - No telemetry beyond what GitHub and PyPI already publish.
-- **Pre-checkpoint evidence (2026-12-14, PENDING).** Every source was re-read and
-  the procedure validated, but the 2026-12-15 checkpoint is not due, so no result
-  is recorded here. The only outside contributions are code: #659 merged on
-  2026-12-08, and #658 and #662 are still open. No confirmed independent install
-  or audit exists; article analytics are UNAVAILABLE.
+- **Adoption checkpoint (2026-12-15, PENDING).** Every source was re-read and the
+  procedure validated before the checkpoint, but no result is recorded here yet.
+  No confirmed independent install or audit exists; article analytics are
+  UNAVAILABLE.
 - **Done when:** the measurement is recorded with its window, its source and its
   limits, and no number is presented as a user count.
 
