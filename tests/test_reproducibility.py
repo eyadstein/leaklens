@@ -152,19 +152,19 @@ def test_random_split_after_aliased_torch_manual_seed_is_clean():
     assert "no_random_state" not in kinds(import_alias)
 
 
-def test_random_split_after_seed_helper_is_clean():
-    src = (
+def test_random_split_after_imported_seed_helper_is_flagged():
+    # Imported helpers are not inspected: do not assume they seed torch.
+    for src in (
         TORCH
         + "from lightning import seed_everything\n"
-        + "seed_everything(7)\ntr, va = random_split(ds, [80, 20])\n"
-    )
-    assert "no_random_state" not in kinds(src)
-    set_seed_src = (
+        + "seed_everything(7)\ntr, va = random_split(ds, [80, 20])\n",
         TORCH
         + "from transformers import set_seed\n"
-        + "set_seed(7)\ntr, va = random_split(ds, [80, 20])\n"
-    )
-    assert "no_random_state" not in kinds(set_seed_src)
+        + "set_seed(7)\ntr, va = random_split(ds, [80, 20])\n",
+        TORCH + "seed_everything(7)\ntr, va = random_split(ds, [80, 20])\n",
+        TORCH + "set_seed(7)\ntr, va = random_split(ds, [80, 20])\n",
+    ):
+        assert "no_random_state" in kinds(src)
 
 
 def test_random_split_generator_method_seed_is_not_global_seed():
@@ -361,14 +361,14 @@ def test_random_split_unrelated_seed_calls_do_not_suppress():
         assert "no_random_state" in kinds(src), prefix
 
 
-def test_random_split_after_module_aliased_seed_helper_is_clean():
+def test_random_split_after_module_aliased_seed_helper_is_flagged():
     src = (
         TORCH
         + "import lightning.pytorch as pl\n"
         + "pl.seed_everything(7)\n"
         + "tr, va = random_split(ds, [80, 20])\n"
     )
-    assert "no_random_state" not in kinds(src)
+    assert "no_random_state" in kinds(src)
     random_module_seed = (
         TORCH
         + "torch.random.manual_seed(7)\n"
@@ -477,12 +477,81 @@ def test_random_split_walrus_generator_is_clean():
 
 def test_random_split_local_seed_helper_is_clean():
     for name in ("set_seed", "seed_everything"):
+        for seed in ("torch.manual_seed(0)", "torch.random.manual_seed(0)"):
+            src = (
+                TORCH
+                + f"def {name}():\n    {seed}\n"
+                + f"{name}()\nrandom_split(ds, [80, 20])\n"
+            )
+            assert "no_random_state" not in kinds(src), (name, seed)
+    alias = (
+        TORCH
+        + "from torch import manual_seed\n"
+        + "def set_seed():\n    manual_seed(0)\n"
+        + "set_seed()\nrandom_split(ds, [80, 20])\n"
+    )
+    assert "no_random_state" not in kinds(alias)
+
+
+def test_random_split_non_torch_seed_helper_is_flagged():
+    for body in (
+        "    import random\n    random.seed(0)\n",
+        "    import numpy as np\n    np.random.seed(0)\n",
+        "    pass\n",
+        "    print('seeded')\n",
+        "    torch.Generator().manual_seed(0)\n",
+        "    g = torch.Generator()\n    g.manual_seed(0)\n",
+        "    torch.cuda.manual_seed(0)\n",
+    ):
         src = (
             TORCH
-            + f"def {name}():\n    torch.manual_seed(0)\n"
-            + f"{name}()\nrandom_split(ds, [80, 20])\n"
+            + f"def seed_everything():\n{body}"
+            + "seed_everything()\nrandom_split(ds, [80, 20])\n"
         )
-        assert "no_random_state" not in kinds(src), name
+        assert "no_random_state" in kinds(src), body
+
+
+def test_random_split_conditional_or_late_seed_helper_is_flagged():
+    for body in (
+        "def set_seed():\n    if flag:\n        torch.manual_seed(0)\n",
+        "def set_seed():\n    if flag:\n        return\n    torch.manual_seed(0)\n",
+    ):
+        src = TORCH + body + "set_seed()\nrandom_split(ds, [80, 20])\n"
+        assert "no_random_state" in kinds(src), body
+    conditional_call = (
+        TORCH
+        + "def set_seed():\n    torch.manual_seed(0)\n"
+        + "if flag:\n    set_seed()\n"
+        + "random_split(ds, [80, 20])\n"
+    )
+    assert "no_random_state" in kinds(conditional_call)
+    after_split = (
+        TORCH
+        + "def set_seed():\n    torch.manual_seed(0)\n"
+        + "random_split(ds, [80, 20])\nset_seed()\n"
+    )
+    assert "no_random_state" in kinds(after_split)
+    before_definition = (
+        TORCH
+        + "set_seed()\nrandom_split(ds, [80, 20])\n"
+        + "def set_seed():\n    torch.manual_seed(0)\n"
+    )
+    assert "no_random_state" in kinds(before_definition)
+
+
+def test_random_split_shadowed_seed_helper_is_flagged():
+    for src in (
+        TORCH
+        + "def set_seed():\n    torch.manual_seed(0)\n"
+        + "set_seed = lambda: None\n"
+        + "set_seed()\nrandom_split(ds, [80, 20])\n",
+        TORCH
+        + "def set_seed():\n    torch.manual_seed(0)\n"
+        + "def make_split(set_seed):\n"
+        + "    set_seed()\n"
+        + "    return random_split(ds, [80, 20])\n",
+    ):
+        assert "no_random_state" in kinds(src)
 
 
 def test_random_split_local_definition_shadows_torch_star_import():

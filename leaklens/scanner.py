@@ -260,7 +260,7 @@ def _kw_false(c, name: str) -> bool:
     )
 
 
-# Calls that seed torch's global generator (what random_split uses when it is given no generator).
+# Helper names whose local implementations may prove a global torch seed.
 GLOBAL_SEEDERS = {"seed_everything", "set_seed"}
 
 
@@ -560,14 +560,12 @@ def _seeds_torch_globally(
     c,
     torch_root_aliases,
     manual_seed_aliases,
-    global_seed_aliases,
-    module_aliases,
     torch_star,
 ) -> bool:
-    """A torch.manual_seed(...) or imported/local seed_everything()/set_seed() helper."""
+    """A direct torch global RNG seed call, not a helper or local generator."""
     f = c.func
     if isinstance(f, ast.Name):
-        if f.id in manual_seed_aliases or f.id in global_seed_aliases:
+        if f.id in manual_seed_aliases:
             return True
         return torch_star and f.id == "manual_seed"
     if isinstance(f, ast.Attribute) and f.attr == "manual_seed":
@@ -578,9 +576,95 @@ def _seeds_torch_globally(
             "default_generator",
         }:
             return _root_name(f.value) in torch_root_aliases
+    return False
+
+
+def _contains_exit(stmt) -> bool:
+    """Whether a top-level statement can return or raise before later statements."""
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         return False
-    if isinstance(f, ast.Attribute) and f.attr in GLOBAL_SEEDERS:
-        return _root_name(f.value) in module_aliases
+    return any(isinstance(node, (ast.Return, ast.Raise)) for node in ast.walk(stmt))
+
+
+def _helper_seeds_torch(
+    fn,
+    contexts,
+    torch_root_aliases,
+    manual_seed_aliases,
+    torch_star,
+) -> bool:
+    """A local sync helper with an unconditional direct torch global seed call."""
+    if not isinstance(fn, ast.FunctionDef):
+        return False
+    for index, stmt in enumerate(fn.body):
+        if any(_contains_exit(prev) for prev in fn.body[:index]):
+            break
+        for node in ast.walk(stmt):
+            if not isinstance(node, ast.Call):
+                continue
+            frames = contexts.get(id(node))
+            if not frames:
+                continue
+            scope, path = frames[-1]
+            if scope is not fn or path:
+                continue
+            if _seeds_torch_globally(
+                node, torch_root_aliases, manual_seed_aliases, torch_star
+            ):
+                return True
+    return False
+
+
+def _helper_call_seeds_torch(
+    c,
+    name,
+    contexts,
+    assigns,
+    shadows,
+    helper_defs,
+    verified_helper_ids,
+) -> bool:
+    """Whether ``name(...)`` resolves to a statically verified local helper."""
+    u_frames = contexts.get(id(c))
+    if not u_frames:
+        return False
+
+    def in_scope(frames, i):
+        return (
+            len(frames) - 1 == i
+            and all(frames[j][0] is u_frames[j][0] for j in range(i))
+            and frames[i][0] is u_frames[i][0]
+        )
+
+    for i in range(len(u_frames) - 1, -1, -1):
+        if any(
+            not (isinstance(node, ast.FunctionDef) and node.name == name)
+            and in_scope(frames, i)
+            and _may_precede(node, c, contexts, frames)
+            for node, frames in shadows.get(name, ())
+        ):
+            return False
+        if any(
+            in_scope(frames, i) and _may_precede(node, c, contexts, frames)
+            for node, _, frames in assigns.get(name, ())
+        ):
+            return False
+        defs = [
+            (fn, frames)
+            for fn, frames in helper_defs.get(name, ())
+            if in_scope(frames, i)
+        ]
+        if defs:
+            preceding = [
+                (fn, frames)
+                for fn, frames in defs
+                if _may_precede(fn, c, contexts, frames)
+            ]
+            if not preceding:
+                return False
+            if not all(id(fn) in verified_helper_ids for fn, _ in preceding):
+                return False
+            return any(_precedes(fn, c, contexts) for fn, _ in preceding)
     return False
 
 
@@ -799,7 +883,7 @@ def _scan_core(
     pandas_aliases, get_dummies_aliases = set(), set()
     torch_aliases, random_split_aliases, manual_seed_aliases = set(), set(), set()
     torch_root_aliases = set()
-    generator_aliases, global_seed_aliases = set(), set()
+    generator_aliases = set()
     foreign_random_splits: set[str] = set()
     module_aliases = set()
     imports_torch = False
@@ -838,15 +922,11 @@ def _scan_core(
                     generator_aliases.add(alias)
                 if module == "torch" and al.name == "random":
                     torch_root_aliases.add(alias)
-                if al.name in GLOBAL_SEEDERS:
-                    global_seed_aliases.add(alias)
         else:
             for al in n.names:
                 alias = al.asname or al.name
                 if al.name == "random_split":
                     foreign_random_splits.add(alias)
-                if al.name in GLOBAL_SEEDERS:
-                    global_seed_aliases.add(alias)
     for n in index.get(ast.Import, ()):
         for al in n.names:
             alias = al.asname or al.name.split(".")[0]
@@ -860,8 +940,6 @@ def _scan_core(
                     torch_root_aliases.add(alias)
 
     for n in (*index.get(ast.FunctionDef, ()), *index.get(ast.AsyncFunctionDef, ())):
-        if n.name in GLOBAL_SEEDERS:
-            global_seed_aliases.add(n.name)
         if n.name == "random_split":
             foreign_random_splits.add(n.name)
     for n in index.get(ast.ClassDef, ()):
@@ -1102,22 +1180,38 @@ def _scan_core(
     generator_assigns, generator_shadows = (
         _bindings(nodes, contexts) if imports_torch else ({}, {})
     )
-    seed_calls = (
-        [
-            c
-            for c in calls
+    helper_defs: dict[str, list] = {}
+    verified_helper_ids: set[int] = set()
+    seed_calls = []
+    if imports_torch:
+        for fn in index.get(ast.FunctionDef, ()):
+            if fn.name not in GLOBAL_SEEDERS:
+                continue
+            frames = contexts.get(id(fn))
+            if frames is None:
+                continue
+            helper_defs.setdefault(fn.name, []).append((fn, frames))
+            if _helper_seeds_torch(
+                fn, contexts, torch_root_aliases, manual_seed_aliases, torch_star
+            ):
+                verified_helper_ids.add(id(fn))
+        for c in calls:
             if _seeds_torch_globally(
-                c,
-                torch_root_aliases,
-                manual_seed_aliases,
-                global_seed_aliases,
-                module_aliases,
-                torch_star,
-            )
-        ]
-        if imports_torch
-        else []
-    )
+                c, torch_root_aliases, manual_seed_aliases, torch_star
+            ) or (
+                isinstance(c.func, ast.Name)
+                and c.func.id in GLOBAL_SEEDERS
+                and _helper_call_seeds_torch(
+                    c,
+                    c.func.id,
+                    contexts,
+                    generator_assigns,
+                    generator_shadows,
+                    helper_defs,
+                    verified_helper_ids,
+                )
+            ):
+                seed_calls.append(c)
 
     for c in sorted(calls, key=lambda x: (x.lineno, x.col_offset)):
         f = c.func
