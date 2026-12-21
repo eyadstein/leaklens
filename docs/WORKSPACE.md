@@ -295,6 +295,13 @@ reachable; they are lost when the server restarts.
   timed-out, disk-limited or failed audit has no results endpoint payload.
 - All paths are resolved and must stay inside the workspace root; anything else
   returns 422.
+- Compressed archive inputs are refused rather than decompressed: `.gz`/`.zip`
+  suffixes and renamed gzip/ZIP content (including `.csv` files in either the
+  in-memory guard or the streaming path) return 415. Extract the dataset and
+  use a configured in-memory format instead.
+- Small dataset uploads use the shared upload guard (default formats `.csv`
+  and `.json`) with its row, column, cell and archive limits; large CSV, TSV,
+  JSON Lines and Parquet files use the streaming budget below.
 - At most 5,000 files per scan, 1 MB source previews, and the public API's
   dataset limits for small audits. Streamed audits use the `[scale]` budget
   instead: 1 GiB per file, 2 GiB combined, 25 M rows, 500 columns, 512 MiB of

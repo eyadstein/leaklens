@@ -456,18 +456,36 @@ Uploads are treated as hostile input:
 
 * **Size first.** A request-body middleware rejects a declared `Content-Length`
   over the cap before multipart parsing, and counts chunked bodies as they
-  stream. `/scan` has its own smaller JSON cap.
+  stream. The public API caps a request at `2 x max_bytes + 2 MiB`; the
+  developer `/audit` app caps it at 18 MiB. `/scan` has its own smaller JSON
+  cap.
 * **Content, not names.** The filename is sanitised (no paths, NUL or control
   characters). The claimed extension is checked against the configured
   allowlist, then the bytes are sniffed: UTF-8 CSV with a real header and row,
   JSON records/columns, ZIP magic plus workbook structure for XLSX, and the
   Parquet/Feather magic bytes. A `.csv` containing JSON, or executable content
-  renamed `data.csv`, is rejected.
-* **ZIP safety.** XLSX containers are rejected for path traversal, encrypted
-  entries, too many entries, or expansion past the decompression limit.
+  renamed `data.csv`, is rejected. Developer `/audit` accepts only `.csv`,
+  `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`, `.feather`, `.xlsx` and
+  `.zip`, each optionally `.gz`; unknown or extensionless names return 415
+  before parsing.
+* **One archive boundary.** Local dataset reads and `/audit` use
+  `leaklens.archive`: gzip (concatenated members and up to 3 nested layers) and
+  ZIP are detected by magic as well as suffix. ZIP central-directory metadata
+  is checked before extraction for traversal, absolute/drive/UNC paths, NUL
+  bytes, symlinks, special file types, duplicate names, encryption, member
+  count above 4,096 and declared uncompressed size. Exactly one eligible
+  dataset member is selected (`__MACOSX/`, `.DS_Store`, `Thumbs.db`,
+  `desktop.ini` and `._*` metadata is ignored); zero or multiple candidates are
+  rejected. Limits are 256 MiB compressed source and 256 MiB decompressed per
+  layer for local reads, 8 MiB source and 64 MiB decompressed for developer
+  `/audit`, a 1 MiB first line/header and a 1,000:1 expansion ratio once
+  output passes 8 MiB. The streaming engine refuses compressed paths rather
+  than parsing them as text. XLSX uploads use the same ZIP checks.
 * **Bounded parsing.** Rows, columns and cells are capped before detectors run.
   Plain CSV parsing exits early with `nrows`; the frame is validated again
-  after parsing because a parser may expand a compact file.
+  after parsing because a parser may expand a compact file. Output is spooled
+  to a bounded, auto-deleted temporary file, never extracted into the
+  workspace.
 * **Bounded memory and temp storage.** Files are read in 64 KiB chunks into a
   bounded buffer for one request. Above 1 MiB, the multipart parser spools the
   file to a per-request OS temporary file that is closed on every success,
@@ -481,7 +499,9 @@ Uploads are treated as hostile input:
   process-local, not a distributed or authenticated control.
 * **Generic errors.** Parser exceptions, filesystem paths, stack traces and
   internal messages never reach clients; unexpected failures return a generic
-  `500`. The response contains only the findings for that request.
+  `500`. Corrupt or truncated archives return 400 with a readable reason and
+  exceeded archive limits return 413 (never a raw `BadZipFile`, `zlib.error` or
+  traceback). The response contains only the findings for that request.
 * **No dangerous surfaces.** No `/predict`, no model deserialisation, no
   arbitrary file reads, no accounts, payments or cookies. There is no dataset
   storage to leak.

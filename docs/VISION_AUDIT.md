@@ -12,15 +12,23 @@ the exit code. M3 adds one opt-in finding kind, `image_split_overlap` (see below
 leaklens images data/train data/test            # text: pairs, exact groups, cluster summary
 leaklens images data/train data/test --json     # adds the "clustering" payload
 leaklens images data/train data/test --max-distance 6
+leaklens images data/train data/test --fail-under 90
 
 leaklens splits datasets/coco                   # detect the declared format
 leaklens splits datasets/voc --format voc --json
 leaklens splits datasets/yolo --samples 10
+leaklens splits datasets/coco --fail-under 90
 ```
 
 The image intake is unchanged: Pillow is required for `leaklens images` (the `images` extra) and
 every file passes the [M-S5 decode budgets](IMAGE_DECODE_BUDGETS.md) before it is hashed.
 `leaklens splits` only streams file bytes for SHA-256, so it needs neither Pillow nor a decoder.
+
+Both commands exit 1 on any finding. `--fail-under N` (0-100) adds the main command's score gate:
+the run also exits 1 when the printed trust score is below N, and a value outside 0-100 exits 2.
+The flag changes neither the score nor the text and JSON output, and `splits` still exits 2 when no
+audit could run. Every finding the two commands emit today is `high`, so the score only drops below
+100 together with a finding, and no value of N lets a finding pass.
 
 ## Exact duplicate contract
 
@@ -180,8 +188,9 @@ The audit distinguishes five outcomes:
   paths and the declaration files; it never carries image bytes. Wording says "integrity concern,
   not proof of leakage".
 - Trust score is `score(findings)`, unchanged. Exit codes: **0** audit ran and found no cross-split
-  overlap, **1** at least one finding, **2** no audit could run (unknown layout, missing optional
-  parser dependency, or nothing could be verified). A partial audit still exits 0/1 and prints its
+  overlap, **1** at least one finding or, with `--fail-under N`, a trust score below N, **2** no
+  audit could run (unknown layout, missing optional parser dependency, or nothing could be
+  verified), whatever `--fail-under` is set to. A partial audit still exits 0/1 and prints its
   limitations; it is never reported as a clean result.
 
 ### Resource and security bounds
