@@ -499,8 +499,8 @@ python -m leaklens.public_api</code></pre>
           <h2>Troubleshooting</h2>
           <h3>A format raises ImportError</h3>
           <p>The message names the extra that provides the reader. Install it, for example <code>pip install "leaklens-ml[parquet]"</code> or <code>pip install "leaklens-ml[excel]"</code>.</p>
-          <h3>A file with no extension is read as CSV</h3>
-          <p>Unknown suffixes fall back to CSV by design. Pass a filename with the correct suffix or convert the file first.</p>
+          <h3>A dataset file has an unknown or missing suffix</h3>
+          <p>LeakLens refuses a suffix that names no supported format with exit <code>2</code> and lists the supported formats; it does not fall back to CSV. Pass a file with a supported suffix, or convert it first. Supported formats are CSV, TSV, JSON, JSONL, NDJSON, Parquet, Feather and XLSX, optionally gzip-compressed or inside a ZIP archive.</p>
           <h3>The command exits 1 but no high finding is printed</h3>
           <p>Check whether <code>--fail-under</code> is set: the gate also fails when the trust score is below the floor. Remove the flag or raise the score.</p>
           <h3>My <code>.leaklens.toml</code> is not applied</h3>

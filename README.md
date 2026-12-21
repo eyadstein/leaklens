@@ -90,11 +90,11 @@ and how to report a defect, is in [docs/FIRST_RUN.md](docs/FIRST_RUN.md). To see
 the exit-code contract in a CI job, from a failing run to a passing one, follow
 [docs/CI_LEAKAGE_TUTORIAL.md](docs/CI_LEAKAGE_TUTORIAL.md).
 
-On your own data, run `leaklens your_dataset.csv --target your_label`; add `--test your_test.csv` for a held-out split and `--time your_date_column` for temporal checks. CSV, TSV, JSON and JSONL read out of the box; Parquet and Feather need `pyarrow` (`.[parquet]`/`.[feather]`) and Excel needs `openpyxl` (`.[excel]`). Any supported dataset may also be gzip-compressed (`.gz`, including concatenated members and nested layers up to 3) or packed as a ZIP containing exactly one eligible dataset file; see [docs/LIVE_SCANNING.md](docs/LIVE_SCANNING.md#security-model) for the shared archive limits and error rules.
+On your own data, run `leaklens your_dataset.csv --target your_label`; add `--test your_test.csv` for a held-out split and `--time your_date_column` for temporal checks. CSV, TSV, JSON and JSONL read out of the box; Parquet and Feather need `pyarrow` (`.[parquet]`/`.[feather]`) and Excel needs `openpyxl` (`.[excel]`). Any supported dataset may also be gzip-compressed (`.gz`, including concatenated members and nested layers up to 3) or packed as a ZIP containing exactly one eligible dataset file; see [docs/LIVE_SCANNING.md](docs/LIVE_SCANNING.md#security-model) for the shared archive limits and error rules. Any other suffix, or no suffix, is refused with an error that lists the supported formats instead of being read as CSV.
 
 Nothing to install yet? The [interactive demo](https://eyadstein.github.io/leaklens/demo.html) replays real scanner output in the browser. It is prerecorded and no Python runs there; the CLI is the live audit.
 
-A clean run prints `LeakLens trust score: 100/100` and exits `0`. A high-severity finding, a score below `--fail-under`, or a new finding under the opt-in `--fail-on-new` exits `1`; invalid arguments or configuration exit `2`. A `--scan` path that does not exist is invalid input, so it exits `2` instead of reporting a clean scan. That single contract makes the same command usable locally and in CI.
+A clean run prints `LeakLens trust score: 100/100` and exits `0`. A high-severity finding, a score below `--fail-under`, or a new finding under the opt-in `--fail-on-new` exits `1`; invalid arguments or configuration exit `2`. A `--scan` path that does not exist is invalid input, so it exits `2` instead of reporting a clean scan; so is an explicit `--scan` file that is not Python, notebook or SQL source. A folder with no source files scans nothing and says so instead of reporting a clean audit. That single contract makes the same command usable locally and in CI.
 
 ## See it catch a leak
 
@@ -297,7 +297,7 @@ Optional extras:
 python -m pip install "leaklens-ml[parquet,images]"
 ```
 
-`leaklens doctor` checks the interpreter, install location, entry point, core dependencies, extras and configuration validity without network access; pass `--json` for machine-readable output. An unsupported dataset suffix falls back to CSV. Compressed inputs are detected by content as well as suffix, so a renamed gzip or ZIP archive is still opened through the bounded reader; a corrupt, truncated, encrypted, unsafe or ambiguous archive is a clean exit-2 input error, not a parser traceback. An optional format or engine that is not installed raises an `ImportError` naming the extra that provides it.
+`leaklens doctor` checks the interpreter, install location, entry point, core dependencies, extras and configuration validity without network access; pass `--json` for machine-readable output. A dataset suffix that names no supported format is refused with exit `2` and the supported formats listed. Compressed inputs are detected by content as well as suffix, so a renamed gzip or ZIP archive under a supported suffix is still opened through the bounded reader; a corrupt, truncated, encrypted, unsafe or ambiguous archive is a clean exit-2 input error, not a parser traceback. An optional format or engine that is not installed raises an `ImportError` naming the extra that provides it.
 
 ## Command line
 

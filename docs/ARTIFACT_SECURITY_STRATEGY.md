@@ -43,7 +43,7 @@ saw and concluded*, not that the model is good; it is unsigned by design (§5).
 
 | Input | Accepted forms | Intake control |
 |---|---|---|
-| Tabular datasets | CSV, TSV, JSON, JSON Lines, Parquet, Feather, Excel | Suffix dispatch with a CSV fallback; optional formats name their missing extra; large files use the bounded-memory engine |
+| Tabular datasets | CSV, TSV, JSON, JSON Lines, Parquet, Feather, Excel | Suffix dispatch with no CSV fallback (unknown or missing suffixes are refused); compressed inputs use the bounded archive reader; optional formats name their missing extra; large files use the bounded-memory engine |
 | Notebooks and Python source | `.ipynb`, `.py` | Parsed with `ast`/nbformat, never imported or executed |
 | SQL text | `.sql`, inline strings | Parsed only when the `[sql]` extra and `--sql` are used; SQL is never executed and no database is opened |
 | Images and declared splits | image files, COCO/YOLO/VOC manifests | Compressed-byte, side, pixel and frame budgets before decode; path containment; YAML via `safe_load` |

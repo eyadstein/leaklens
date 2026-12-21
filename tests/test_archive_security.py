@@ -23,7 +23,7 @@ from leaklens.archive import (
     read_header_line,
     validate_archive,
 )
-from leaklens.readers import read_dataset
+from leaklens.readers import UnsupportedFormatError, read_dataset
 
 CSV = b"a,b\n1,2\n3,4\n"
 TSV = b"a\tb\n1\t2\n3\t4\n"
@@ -84,8 +84,13 @@ def test_gzip_formats_buffers_renamed_and_uppercase(tmp_path):
     tsv = read_dataset(io.BytesIO(gzip.compress(TSV)), "data.TSV.GZ")
     assert tsv.to_dict("list") == {"a": [1, 3], "b": [2, 4]}
 
-    renamed = read_dataset(io.BytesIO(gzip.compress(CSV)), "upload")
-    assert len(renamed) == 2
+    # A renamed gzip archive still opens when its name declares a format; a
+    # missing suffix is refused rather than guessed as CSV (Phase 48).
+    renamed = read_dataset(io.BytesIO(gzip.compress(CSV)), "data.csv")
+    assert renamed.to_dict("list") == {"a": [1, 3], "b": [2, 4]}
+    assert renamed.attrs["archive_warnings"]
+    with pytest.raises(UnsupportedFormatError):
+        read_dataset(io.BytesIO(gzip.compress(CSV)), "upload")
 
     path = tmp_path / "data.CSV.GZ"
     path.write_bytes(gzip.compress(CSV))
@@ -98,8 +103,10 @@ def test_gzip_formats_buffers_renamed_and_uppercase(tmp_path):
     joined = read_dataset(io.BytesIO(concat), "data.csv.gz")
     assert joined.to_dict("list") == {"a": [1, 3], "b": [2, 4]}
 
-    misnamed = read_dataset(io.BytesIO(gzip.compress(CSV)), "gzip_named.zip")
-    assert misnamed.to_dict("list") == {"a": [1, 3], "b": [2, 4]}
+    # gzip bytes named .zip have no declared inner format; refuse instead of
+    # falling back to CSV.
+    with pytest.raises(ArchiveFormatError, match="no dataset suffix"):
+        read_dataset(io.BytesIO(gzip.compress(CSV)), "gzip_named.zip")
 
 
 def test_corrupt_gzip_and_wrong_magic_fail_cleanly():
@@ -758,6 +765,9 @@ def test_zip_json_member_reads_and_archive_warnings_attach():
     df = read_dataset(io.BytesIO(payload), "data.zip")
     assert df.to_dict("list") == {"a": [1, 3], "b": [2, 4]}
 
-    misnamed = read_dataset(io.BytesIO(gzip.compress(CSV, mtime=0)), "gzip_named.zip")
+    records = b'[{"a":1,"b":2},{"a":3,"b":4}]'
+    misnamed = read_dataset(io.BytesIO(gzip.compress(records, mtime=0)), "data.json")
     assert misnamed.to_dict("list") == {"a": [1, 3], "b": [2, 4]}
     assert misnamed.attrs["archive_warnings"]
+    with pytest.raises(ArchiveFormatError, match="no dataset suffix"):
+        read_dataset(io.BytesIO(gzip.compress(CSV, mtime=0)), "gzip_named.zip")

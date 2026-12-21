@@ -22,6 +22,14 @@ class SheetSelectionError(ValueError):
     """Raised when ``--sheet`` names no sheet, or more than one case-insensitively."""
 
 
+class UnsupportedFormatError(ValueError):
+    """Raised when a dataset suffix names no supported format.
+
+    There is deliberately no CSV fallback: guessing turned a typo or a binary
+    file into a confident-looking audit of the wrong parse (Phase 48).
+    """
+
+
 def _match_sheet(sheet_names, requested):
     """Resolve a sheet name exactly, then case-insensitively if unambiguous."""
     if requested in sheet_names:
@@ -99,6 +107,23 @@ def _inner_suffix(ext: str) -> str:
     while ext.endswith(".gz"):
         ext = ext[:-3]
     return ext
+
+
+def _unsupported_format(ext: str) -> UnsupportedFormatError:
+    if ext == ".xls":
+        return UnsupportedFormatError(
+            "legacy Excel .xls is not supported; "
+            "save it as .xlsx (Excel: File > Save As) and retry"
+        )
+    if ext == ".gz":
+        return UnsupportedFormatError(
+            "compressed input needs a format suffix, for example data.csv.gz"
+        )
+    shown = ext or "no file extension"
+    return UnsupportedFormatError(
+        f"unsupported dataset format {shown}; supported: "
+        f"{', '.join(_FORMATS)} (optionally .gz or .zip); rename or convert the file"
+    )
 
 
 def _check_zip_entry_path(filename: str, name: str) -> None:
@@ -193,11 +218,13 @@ def duplicate_header_positions(source, name=None, sheet=None, *, archive_limits=
 def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits=None):
     """Read a dataset from a path or an in-memory buffer, dispatching on suffix.
 
-    An unknown or missing suffix falls back to CSV.  Compressed containers are
-    opened through :mod:`leaklens.archive`, validated before pandas sees them
-    and bounded by explicit source, decompression, ratio, nesting and member
-    limits.  Optional formats raise ImportError naming the extra that provides
-    them.  ``sheet`` selects an Excel worksheet by name (default: the first).
+    A suffix that names no supported format is an error: there is deliberately
+    no CSV fallback, because a typo or a binary file would otherwise be audited
+    as a confident-looking CSV parse.  Compressed containers are opened through
+    :mod:`leaklens.archive`, validated before pandas sees them and bounded by
+    explicit source, decompression, ratio, nesting and member limits.
+    Optional formats raise ImportError naming the extra that provides them.
+    ``sheet`` selects an Excel worksheet by name (default: the first).
 
     When ``max_rows`` is set, text formats are read with ``nrows`` and the
     resulting frame is checked again.  Exceeding a limit raises
@@ -207,15 +234,17 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
     limits = archive_limits or DEFAULT_LIMITS
     ext = _suffix(source, name)
     requested_inner = _inner_suffix(ext)
-    _, module, extra = (
-        _FORMATS.get(requested_inner) or _FORMATS.get(ext) or _FORMATS[".csv"]
-    )
-    if module and not _available(module):
-        raise ImportError(
-            f'{ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
-        )
-    if sheet is not None and requested_inner != ".xlsx":
-        raise SheetSelectionError("--sheet only applies to .xlsx input")
+    chosen = requested_inner if requested_inner in _FORMATS else ext
+    if chosen not in _FORMATS and requested_inner != ".zip" and ext != ".zip":
+        raise _unsupported_format(ext)
+    if chosen in _FORMATS:
+        _, module, extra = _FORMATS[chosen]
+        if module and not _available(module):
+            raise ImportError(
+                f'{ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
+            )
+        if sheet is not None and chosen != ".xlsx":
+            raise SheetSelectionError("--sheet only applies to .xlsx input")
     display_name = name or (
         os.fspath(source)
         if isinstance(source, (str, os.PathLike))
@@ -224,11 +253,24 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
     with open_archive(source, display_name, limits, seekable=True) as view:
         leaf_name = view.name
         leaf_ext = archive_suffix(leaf_name)
-        reader, module, extra = _FORMATS.get(leaf_ext) or _FORMATS[".csv"]
+        entry = _FORMATS.get(leaf_ext)
+        if entry is None:
+            if leaf_ext == ".zip":
+                raise ArchiveFormatError(
+                    f"{display_name}: compressed content has no dataset suffix "
+                    f"({leaf_name!r}); name it with the inner format, "
+                    "for example data.csv.gz"
+                )
+            # The archive layer only selects tabular members; this is defense
+            # in depth so a member can never fall back to CSV.
+            raise _unsupported_format(leaf_ext)
+        reader, module, extra = entry
         if module and not _available(module):
             raise ImportError(
                 f'{leaf_ext} input needs {module}: pip install "leaklens-ml[{extra}]"'
             )
+        if sheet is not None and leaf_ext != ".xlsx":
+            raise SheetSelectionError("--sheet only applies to .xlsx input")
 
         def tagged(frame):
             # The archive layer reports renamed containers; keep the note with
@@ -240,7 +282,7 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
         read_kwargs = (
             {"sheet": sheet} if leaf_ext == ".xlsx" and sheet is not None else {}
         )
-        if leaf_ext in {".csv", ".tsv", ""}:
+        if leaf_ext in {".csv", ".tsv"}:
             read_header_line(
                 view.file,
                 display_name,

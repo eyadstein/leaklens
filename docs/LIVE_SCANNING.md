@@ -470,7 +470,9 @@ Uploads are treated as hostile input:
   before parsing.
 * **One archive boundary.** Local dataset reads and `/audit` use
   `leaklens.archive`: gzip (concatenated members and up to 3 nested layers) and
-  ZIP are detected by magic as well as suffix. ZIP central-directory metadata
+  ZIP are detected by magic as well as suffix once the outer name carries a
+  supported dataset or container suffix; an unknown or missing outer suffix is
+  refused before the archive reader opens. ZIP central-directory metadata
   is checked before extraction for traversal, absolute/drive/UNC paths, NUL
   bytes, symlinks, special file types, duplicate names, encryption, member
   count above 4,096 and declared uncompressed size. Exactly one eligible
