@@ -279,15 +279,13 @@ def _execution_contexts(tree):
     make the split reproducible.
     """
     contexts: dict[int, tuple] = {}
-    interesting = (ast.Call, ast.Assign, ast.AnnAssign, ast.NamedExpr)
 
     def branch(frames, key):
         scope, path = frames[-1]
         return (*frames[:-1], (scope, (*path, key)))
 
     def visit(node, frames):
-        if isinstance(node, interesting):
-            contexts[id(node)] = frames
+        contexts[id(node)] = frames
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for dec in node.decorator_list:
                 visit(dec, frames)
@@ -342,6 +340,17 @@ def _execution_contexts(tree):
             for stmt in node.orelse:
                 visit(stmt, branch(frames, (id(node), "orelse")))
             return
+        if isinstance(node, ast.IfExp):
+            visit(node.test, frames)
+            visit(node.body, branch(frames, (id(node), "body")))
+            visit(node.orelse, branch(frames, (id(node), "orelse")))
+            return
+        if isinstance(node, ast.BoolOp):
+            # Later operands only evaluate when earlier ones short-circuit.
+            visit(node.values[0], frames)
+            for i, value in enumerate(node.values[1:], 1):
+                visit(value, branch(frames, (id(node), "short", i)))
+            return
         if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
             if isinstance(node, ast.While):
                 visit(node.test, frames)
@@ -358,6 +367,7 @@ def _execution_contexts(tree):
                 visit(stmt, branch(frames, (id(node), "try")))
             for i, handler in enumerate(node.handlers):
                 hbranch = branch(frames, (id(node), "handler", i))
+                contexts[id(handler)] = hbranch
                 if handler.type is not None:
                     visit(handler.type, hbranch)
                 for stmt in handler.body:
@@ -408,47 +418,153 @@ def _execution_contexts(tree):
     return contexts
 
 
-def _precedes(definition, use, contexts) -> bool:
+def _pos(node):
+    return (node.lineno, node.col_offset)
+
+
+def _precedes(definition, use, contexts, d_frames=None) -> bool:
     """True when ``definition`` is guaranteed to run before ``use`` on the same path."""
-    d_frames = contexts.get(id(definition))
+    if d_frames is None:
+        d_frames = contexts.get(id(definition))
     u_frames = contexts.get(id(use))
     if not d_frames or not u_frames or len(d_frames) > len(u_frames):
         return False
-    for (d_scope, d_path), (u_scope, u_path) in zip(d_frames, u_frames):
-        if d_scope is not u_scope or d_path != u_path:
+    for i, (d_scope, d_path) in enumerate(d_frames):
+        u_scope, u_path = u_frames[i]
+        if d_scope is not u_scope or u_path[: len(d_path)] != d_path:
             return False
-    d_pos = (definition.lineno, definition.col_offset)
     if len(d_frames) == len(u_frames):
-        return d_pos < (use.lineno, use.col_offset)
+        return _pos(definition) < _pos(use)
     child_scope = u_frames[len(d_frames)][0]
-    return d_pos < (child_scope.lineno, child_scope.col_offset)
+    return _pos(definition) < _pos(child_scope)
 
 
-def _assignment_defs(nodes) -> dict[str, list[tuple]]:
-    defs: dict[str, list[tuple]] = {}
+def _may_precede(definition, use, contexts, d_frames=None) -> bool:
+    """True when ``definition`` could run before ``use`` on some execution path."""
+    if d_frames is None:
+        d_frames = contexts.get(id(definition))
+    u_frames = contexts.get(id(use))
+    if not d_frames or not u_frames or len(d_frames) > len(u_frames):
+        return False
+    for i, (d_scope, d_path) in enumerate(d_frames):
+        u_scope, u_path = u_frames[i]
+        if d_scope is not u_scope:
+            return False
+        if i < len(d_frames) - 1 and u_path[: len(d_path)] != d_path:
+            return False
+    if len(d_frames) < len(u_frames):
+        d_path = d_frames[-1][1]
+        if u_frames[len(d_frames) - 1][1][: len(d_path)] != d_path:
+            return False
+        return _pos(definition) < _pos(u_frames[len(d_frames)][0])
+    d_path = d_frames[-1][1]
+    u_path = u_frames[-1][1]
+    if d_path == u_path:
+        return _pos(definition) < _pos(use)
+    if u_path[: len(d_path)] == d_path or d_path[: len(u_path)] == u_path:
+        return _pos(definition) < _pos(use)
+    for d_key, u_key in zip(d_path, u_path):
+        if d_key != u_key:
+            # Different branches of the same control structure cannot both run.
+            if d_key[0] == u_key[0]:
+                return False
+            break
+    return _pos(definition) < _pos(use)
+
+
+def _branch_frames(frames, key):
+    scope, path = frames[-1]
+    return (*frames[:-1], (scope, (*path, key)))
+
+
+def _arg_names(args):
+    return [
+        arg.arg
+        for arg in (
+            *args.posonlyargs,
+            *args.args,
+            *args.kwonlyargs,
+            args.vararg,
+            args.kwarg,
+        )
+        if arg is not None
+    ]
+
+
+def _bindings(nodes, contexts):
+    """Value assignments and non-value bindings (params, loop targets, imports)."""
+    assigns: dict[str, list[tuple]] = {}
+    shadows: dict[str, list[tuple]] = {}
+
+    def add_shadow(name, node, frames):
+        if frames is not None:
+            shadows.setdefault(name, []).append((node, frames))
+
     for node in nodes:
+        frames = contexts.get(id(node))
+        if frames is None:
+            continue
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if isinstance(target, ast.Name):
-                    defs.setdefault(target.id, []).append((node, node.value))
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.value is not None
-        ) or (isinstance(node, ast.NamedExpr) and isinstance(node.target, ast.Name)):
-            defs.setdefault(node.target.id, []).append((node, node.value))
-    return defs
+                for name in _tnames(target):
+                    assigns.setdefault(name, []).append((node, node.value, frames))
+        elif (isinstance(node, ast.AnnAssign) and node.value is not None) or isinstance(
+            node, ast.NamedExpr
+        ):
+            for name in _tnames(node.target):
+                assigns.setdefault(name, []).append((node, node.value, frames))
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            add_shadow(node.name, node, frames)
+            inner = (*frames, (node, ()))
+            for name in _arg_names(node.args):
+                add_shadow(name, node, inner)
+        elif isinstance(node, ast.Lambda):
+            inner = (*frames, (node, ()))
+            for name in _arg_names(node.args):
+                add_shadow(name, node, inner)
+        elif isinstance(node, ast.ClassDef):
+            add_shadow(node.name, node, frames)
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            body = _branch_frames(frames, (id(node), "body"))
+            for name in _tnames(node.target):
+                add_shadow(name, node, body)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            body = _branch_frames(frames, (id(node), "body"))
+            for item in node.items:
+                if item.optional_vars is not None:
+                    for name in _tnames(item.optional_vars):
+                        add_shadow(name, node, body)
+        elif isinstance(node, ast.ExceptHandler):
+            if node.name:
+                add_shadow(node.name, node, frames)
+        elif isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+        ):
+            for gen in node.generators:
+                target_frames = contexts.get(id(gen.target))
+                for name in _tnames(gen.target):
+                    add_shadow(name, gen.target, target_frames)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for al in node.names:
+                if al.name == "*":
+                    continue
+                if isinstance(node, ast.Import):
+                    name = al.asname or al.name.split(".")[0]
+                else:
+                    name = al.asname or al.name
+                add_shadow(name, node, frames)
+    return assigns, shadows
 
 
 def _seeds_torch_globally(
     c,
-    torch_aliases,
+    torch_root_aliases,
     manual_seed_aliases,
     global_seed_aliases,
     module_aliases,
     torch_star,
 ) -> bool:
-    """A torch.manual_seed(...) or imported seed_everything()/set_seed() helper."""
+    """A torch.manual_seed(...) or imported/local seed_everything()/set_seed() helper."""
     f = c.func
     if isinstance(f, ast.Name):
         if f.id in manual_seed_aliases or f.id in global_seed_aliases:
@@ -456,12 +572,12 @@ def _seeds_torch_globally(
         return torch_star and f.id == "manual_seed"
     if isinstance(f, ast.Attribute) and f.attr == "manual_seed":
         if isinstance(f.value, ast.Name):
-            return f.value.id in torch_aliases
+            return f.value.id in torch_root_aliases
         if isinstance(f.value, ast.Attribute) and f.value.attr in {
             "random",
             "default_generator",
         }:
-            return _root_name(f.value) in torch_aliases
+            return _root_name(f.value) in torch_root_aliases
         return False
     if isinstance(f, ast.Attribute) and f.attr in GLOBAL_SEEDERS:
         return _root_name(f.value) in module_aliases
@@ -474,11 +590,11 @@ def _random_split_call(
     """random_split imported from torch, or called on a torch module alias."""
     f = c.func
     if isinstance(f, ast.Name):
+        if f.id in foreign_random_splits:
+            return False
         if f.id in random_split_aliases:
             return True
-        return (
-            torch_star and f.id == "random_split" and f.id not in foreign_random_splits
-        )
+        return torch_star and f.id == "random_split"
     return (
         isinstance(f, ast.Attribute)
         and f.attr == "random_split"
@@ -500,61 +616,109 @@ def _is_generator_expr(
     expr,
     use_node,
     contexts,
-    defs,
-    torch_aliases,
+    assigns,
+    shadows,
+    torch_root_aliases,
     generator_aliases,
-    seen=frozenset(),
 ) -> bool:
     """True only for a recognisable torch.Generator expression or assignment."""
-    if isinstance(expr, ast.Name):
-        if expr.id in seen:
-            return False
-        candidates = [
-            (node, value)
-            for node, value in defs.get(expr.id, ())
-            if _precedes(node, use_node, contexts)
-        ]
-        if not candidates:
-            return False
-        node, value = max(
-            candidates, key=lambda item: (item[0].lineno, item[0].col_offset)
-        )
+    if isinstance(expr, ast.NamedExpr):
         return _is_generator_expr(
-            value,
-            node,
+            expr.value,
+            use_node,
             contexts,
-            defs,
-            torch_aliases,
+            assigns,
+            shadows,
+            torch_root_aliases,
             generator_aliases,
-            seen | {expr.id},
         )
+    if isinstance(expr, ast.Name):
+        u_frames = contexts.get(id(use_node))
+        if not u_frames:
+            return False
+
+        def in_scope(frames, i):
+            return (
+                len(frames) - 1 == i
+                and all(frames[j][0] is u_frames[j][0] for j in range(i))
+                and frames[i][0] is u_frames[i][0]
+            )
+
+        for i in range(len(u_frames) - 1, -1, -1):
+            if any(
+                in_scope(frames, i) and _may_precede(node, use_node, contexts, frames)
+                for node, frames in shadows.get(expr.id, ())
+            ):
+                return False
+            candidates = [
+                (node, value, frames)
+                for node, value, frames in assigns.get(expr.id, ())
+                if in_scope(frames, i)
+                and _may_precede(node, use_node, contexts, frames)
+            ]
+            if not candidates:
+                continue
+            guaranteed = [
+                (node, value)
+                for node, value, frames in candidates
+                if _precedes(node, use_node, contexts, frames)
+            ]
+            if not guaranteed:
+                return False
+            last = max(guaranteed, key=lambda item: _pos(item[0]))
+            overrides = [
+                (node, value)
+                for node, value, frames in candidates
+                if node is not last[0]
+                and _pos(node) > _pos(last[0])
+                and not _precedes(node, use_node, contexts, frames)
+            ]
+            return all(
+                _is_generator_expr(
+                    value,
+                    node,
+                    contexts,
+                    assigns,
+                    shadows,
+                    torch_root_aliases,
+                    generator_aliases,
+                )
+                for node, value in [last, *overrides]
+            )
+        return False
     if isinstance(expr, ast.IfExp):
         return _is_generator_expr(
-            expr.body, use_node, contexts, defs, torch_aliases, generator_aliases, seen
+            expr.body,
+            use_node,
+            contexts,
+            assigns,
+            shadows,
+            torch_root_aliases,
+            generator_aliases,
         ) and _is_generator_expr(
             expr.orelse,
             use_node,
             contexts,
-            defs,
-            torch_aliases,
+            assigns,
+            shadows,
+            torch_root_aliases,
             generator_aliases,
-            seen,
         )
     if isinstance(expr, ast.Call):
         f = expr.func
         if isinstance(f, ast.Name) and f.id in generator_aliases:
             return True
         if isinstance(f, ast.Attribute):
-            if f.attr == "Generator" and _root_name(f.value) in torch_aliases:
+            if f.attr == "Generator" and _root_name(f.value) in torch_root_aliases:
                 return True
             if f.attr == "manual_seed" and _is_generator_expr(
                 f.value,
-                expr,
+                use_node,
                 contexts,
-                defs,
-                torch_aliases,
+                assigns,
+                shadows,
+                torch_root_aliases,
                 generator_aliases,
-                seen,
             ):
                 return True
     return False
@@ -563,8 +727,9 @@ def _is_generator_expr(
 def _random_split_unseeded(
     c: ast.Call,
     contexts,
-    defs,
-    torch_aliases,
+    assigns,
+    shadows,
+    torch_root_aliases,
     generator_aliases,
 ) -> bool:
     """random_split(dataset, lengths) with no recognisable generator.
@@ -578,7 +743,13 @@ def _random_split_unseeded(
     if gen is None:
         return True
     return not _is_generator_expr(
-        gen, c, contexts, defs, torch_aliases, generator_aliases
+        gen,
+        c,
+        contexts,
+        assigns,
+        shadows,
+        torch_root_aliases,
+        generator_aliases,
     )
 
 
@@ -627,6 +798,7 @@ def _scan_core(
 
     pandas_aliases, get_dummies_aliases = set(), set()
     torch_aliases, random_split_aliases, manual_seed_aliases = set(), set(), set()
+    torch_root_aliases = set()
     generator_aliases, global_seed_aliases = set(), set()
     foreign_random_splits: set[str] = set()
     module_aliases = set()
@@ -664,6 +836,8 @@ def _scan_core(
                     manual_seed_aliases.add(alias)
                 elif al.name == "Generator" and module == "torch":
                     generator_aliases.add(alias)
+                if module == "torch" and al.name == "random":
+                    torch_root_aliases.add(alias)
                 if al.name in GLOBAL_SEEDERS:
                     global_seed_aliases.add(alias)
         else:
@@ -682,6 +856,24 @@ def _scan_core(
             if al.name.split(".")[0] == "torch":
                 imports_torch = True
                 torch_aliases.add(alias)
+                if al.name in {"torch", "torch.random"}:
+                    torch_root_aliases.add(alias)
+
+    for n in (*index.get(ast.FunctionDef, ()), *index.get(ast.AsyncFunctionDef, ())):
+        if n.name in GLOBAL_SEEDERS:
+            global_seed_aliases.add(n.name)
+        if n.name == "random_split":
+            foreign_random_splits.add(n.name)
+    for n in index.get(ast.ClassDef, ()):
+        if n.name == "random_split":
+            foreign_random_splits.add(n.name)
+    for n in index.get(ast.Assign, ()):
+        for target in n.targets:
+            if "random_split" in _tnames(target):
+                foreign_random_splits.add("random_split")
+    for n in (*index.get(ast.AnnAssign, ()), *index.get(ast.NamedExpr, ())):
+        if "random_split" in _tnames(n.target):
+            foreign_random_splits.add("random_split")
 
     assigns.sort(key=lambda n: n.lineno)
 
@@ -907,14 +1099,16 @@ def _scan_core(
     # random_split() draws from torch's global RNG unless given a generator.
     # Seeding only counts when it precedes the split on the same execution path.
     contexts = _execution_contexts(tree) if imports_torch else {}
-    generator_defs = _assignment_defs(nodes) if imports_torch else {}
+    generator_assigns, generator_shadows = (
+        _bindings(nodes, contexts) if imports_torch else ({}, {})
+    )
     seed_calls = (
         [
             c
             for c in calls
             if _seeds_torch_globally(
                 c,
-                torch_aliases,
+                torch_root_aliases,
                 manual_seed_aliases,
                 global_seed_aliases,
                 module_aliases,
@@ -1000,7 +1194,12 @@ def _scan_core(
                 torch_star,
             )
             and _random_split_unseeded(
-                c, contexts, generator_defs, torch_aliases, generator_aliases
+                c,
+                contexts,
+                generator_assigns,
+                generator_shadows,
+                torch_root_aliases,
+                generator_aliases,
             )
             and not any(_precedes(seed, c, contexts) for seed in seed_calls)
         ):

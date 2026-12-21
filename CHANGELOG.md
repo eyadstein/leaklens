@@ -7,12 +7,14 @@
   every run, so the scanner flags calls imported from torch (bare, qualified,
   module-alias and import-alias forms) whose generator is missing, `None`, an
   unknown variable, or hidden in a `*args`/`**kwargs` expansion. Explicit
-  `torch.Generator()` expressions (including simple same-scope assignments) are
-  clean. A `torch.manual_seed(...)`, `seed_everything(...)` or `set_seed(...)`
-  call only counts when it precedes the split on the same execution path, so
-  seeding after the split, in another function or in another branch does not
-  suppress the finding; seeding a `torch.Generator()` instance does not count as
-  a global seed. Unrelated libraries' `random_split` calls are ignored. The
+  `torch.Generator()` expressions are clean when they resolve through enclosing
+  scopes without shadowing or conditional rebinding. A `torch.manual_seed(...)`,
+  `seed_everything(...)` or `set_seed(...)` call only counts when it
+  unconditionally precedes the split on the same execution path, so seeding after
+  the split, conditionally, in another function or in another branch does not
+  suppress the finding; seeding a `torch.Generator()` instance or a CUDA-only
+  generator does not count as a global seed. Unrelated libraries' `random_split`
+  calls are ignored. The
   `--explain` advice now mentions the `random_split` generator. Recovered from
   #559 (thanks @Hirata-Origami).
 - **`--fail-on-empty-scan` turns a scan that read nothing into a CI failure.**
