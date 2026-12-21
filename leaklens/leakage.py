@@ -73,6 +73,17 @@ def _encode(s: pd.Series) -> np.ndarray:
     return s.astype("category").cat.codes.to_numpy().astype(float).reshape(-1, 1)
 
 
+def normalized_labels(series: pd.Series) -> pd.Series:
+    """Label text used only to decide whether two labels conflict.
+
+    Surrounding whitespace and a trailing full stop are formatting, not class
+    identity, so ``">50K."`` and ``">50K"`` name the same class.  Case, internal
+    spacing and numeric formatting are preserved: merging those could hide a
+    genuinely different class.
+    """
+    return series.astype(str).str.strip().str.rstrip(".")
+
+
 class _SkippedType:
     """Sentinel marking a column that could not be cross-validated."""
 
@@ -780,7 +791,7 @@ def feature_overlap(train, test, target=None, max_rows=50_000):
             pd.DataFrame(
                 {
                     "hash": left.to_numpy(),
-                    "label": a[target].astype(str).to_numpy(),
+                    "label": normalized_labels(a[target]).to_numpy(),
                 }
             )
             .groupby("hash")["label"]
@@ -795,7 +806,9 @@ def feature_overlap(train, test, target=None, max_rows=50_000):
             pd.DataFrame(
                 {
                     "hash": right[overlap & labelled].to_numpy(),
-                    "label": b.loc[overlap & labelled, target].astype(str).to_numpy(),
+                    "label": normalized_labels(
+                        b.loc[overlap & labelled, target]
+                    ).to_numpy(),
                 }
             )
             .drop_duplicates()
