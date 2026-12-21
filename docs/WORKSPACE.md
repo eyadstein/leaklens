@@ -24,7 +24,9 @@ workspace root.
 ## What one source scan does
 
 1. Enumerates the same files `leaklens --scan PATH` would scan
-   (`scanner.scan_targets`), so both entry points agree on scope.
+   (`scanner.scan_targets`), so both entry points agree on scope. An explicit
+   file that is not `.py`, `.ipynb` or `.sql` is refused, as the CLI does;
+   a dataset belongs to the dataset audit above, not to a source scan.
 2. Scans them one at a time in a background thread, updating
    `done / total`, the current file, elapsed time and severity counts.
 3. On completion, builds one payload from the existing deterministic layers:

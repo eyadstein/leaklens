@@ -26,6 +26,12 @@
   2 when no audit could run, and without the flag the exit codes, the printed
   score and the JSON payload are unchanged. Every finding these commands emit
   today is `high`, so the score only falls below 100 together with a finding.
+- **The workspace scan refuses a dataset file instead of reading it as
+  source.** Naming `data.csv` as the scan path used to read the file as Python
+  text, find nothing and present a clean scan with one "file" done. The CLI
+  refuses that input; the workspace now does too, with the same wording and the
+  dataset-audit hint. Explicit `.py`, `.ipynb` and `.sql` files still scan,
+  whatever the case of the suffix.
 - **A target rebuilt from two features is now reported as
   `target_composition`.** The Bike Sharing dataset is the classic case:
   `cnt = casual + registered`, so a model shown `casual` and `registered` is
