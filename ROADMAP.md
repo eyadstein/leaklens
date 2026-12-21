@@ -136,9 +136,17 @@ Work that is merged, tested, and (unless marked unreleased) present in `0.15.2`.
   future recipe (`l1_ratio=1.0`) was verified to produce identical coefficients.
   Provenance is documented in
   [docs/AI_INTELLIGENCE.md](docs/AI_INTELLIGENCE.md#artifact-provenance-and-compatibility).
-- **Branch protection is enforced (Phase 45).** `main` requires a pull request,
-  admin enforcement, no force pushes and no deletions, with the existing required
-  checks kept. Evidence and any remaining owner step are recorded with the phase.
+- **Branch protection is configured (Phase 45).** `main` requires a pull request,
+  one approving review, approval of the latest reviewable push, dismissal of
+  stale approvals and conversation resolution. The twelve required checks are
+  `api`, `docker`, `lint`, `package`, `security`, `site`, `spelling`, `sql`, and
+  `test` on 3.10, 3.11, 3.12 and 3.14; they need not be up to date with `main`
+  before merging (`strict=false`). Branch deletion is blocked. Administrator
+  enforcement is off (`enforce_admins=false`) and force pushes are currently
+  allowed (`allow_force_pushes=true`); turning force pushes off is an owner
+  decision, and this note records the live settings rather than claiming they
+  are stricter than they are. Evidence and any remaining owner step are recorded
+  with the phase.
 - **Adoption measurement (2026-12-15 checkpoint, PENDING).** The 0.15.2 release
   and the article publications fall inside the window. Procedure, record format
   and comparison rules are in [docs/ADOPTION.md](docs/ADOPTION.md); no result is
