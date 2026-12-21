@@ -1516,12 +1516,16 @@ def main(argv=None) -> int:
         for path, sheet in ((a.train, a.sheet), (test_path, None)):
             if not path:
                 continue
-            code = _duplicate_header_guard(
-                path,
-                (target, time_col, group_col),
-                allow=a.allow_duplicate_headers,
-                sheet=sheet,
-            )
+            try:
+                code = _duplicate_header_guard(
+                    path,
+                    (target, time_col, group_col),
+                    allow=a.allow_duplicate_headers,
+                    sheet=sheet,
+                )
+            except (OSError, ValueError) as exc:
+                print(_read_error(path, exc), file=sys.stderr)
+                return 2
             if code:
                 return code
     if use_scale:

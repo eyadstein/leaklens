@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- **Compressed dataset inputs go through one bounded archive reader.**
+  `read_dataset`, the CLI, `/audit` and the workspace guards now detect gzip and
+  ZIP by magic, validate ZIP central-directory metadata before decompression,
+  and stream leaves under explicit limits (256 MiB compressed source, 256 MiB
+  decompressed per layer, depth 3, 4,096 members, 1 MiB header line and a
+  1,000:1 ratio above 8 MiB). ZIP traversal, absolute/drive/UNC paths,
+  symlinks, special files, encrypted members, duplicate names and ambiguous
+  member sets are rejected with a clean input error; metadata entries are
+  ignored and exactly one eligible dataset is selected. Corrupt or truncated
+  gzip/ZIP data no longer exposes raw `BadZipFile`, `BadGzipFile`, `EOFError` or
+  `zlib.error` tracebacks, including in `--stream always` and buffer reads.
+  The streaming engine now fails closed on compressed paths instead of parsing
+  them as UTF-8 text. `/audit` enforces an 18 MiB request-body cap before
+  multipart parsing, a strict upload suffix allowlist (optionally `.gz`) and
+  64 MiB decompression cap per upload; `/predict` and `--scan` behaviour is
+  unchanged.
 - **`leaklens images` and `leaklens splits` accept `--fail-under N`.** The
   two commands already printed a trust score but rejected the flag that gates
   on it, so a CI job that wanted the threshold had to parse `--json`. They
