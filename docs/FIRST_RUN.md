@@ -67,6 +67,19 @@ The trust score is `100` minus the weighted findings. It is a summary, not a
 certificate. A high finding exits `1`, a clean run exits `0`, and invalid input
 exits `2`, so the same command works in CI.
 
+Five outcomes are possible, and only the first two are an audit result:
+
+| Output | Exit | What it means |
+|---|---|---|
+| `LeakLens trust score: 100/100` and `No leakage found.` | `0` | A completed audit with no finding. It is not proof the dataset is leak-free. |
+| One or more findings | `1` | A completed audit with findings. Read them; the score is a summary. |
+| `No source files were scanned, so this is not a clean-audit result.` | `0` | A `--scan` run that read no source file. Add `--fail-on-empty-scan` to make it `1`. |
+| `leaklens: … is not a … source file`, `unsupported dataset format …`, or a missing path | `2` | Invalid or unsupported input. Nothing was audited; fix the path or the suffix. |
+| `leaklens: cannot read dataset …`, a resource limit, a missing extra, or a traceback | `2` | The audit failed to run. This is an error, not a clean result and not a finding. |
+
+If you are unsure which one you got, check the exit code first: `0` and `1` are
+results, `2` is always "fix the command or the input and run it again".
+
 ## 5. Investigate a suspicious column
 
 Ask what the column will contain at prediction time. If it only exists after the
@@ -159,6 +172,22 @@ score below `--fail-under`, and `2` means the command itself is broken. An
 explicit `--scan` file that is not Python, notebook or SQL source is such a
 broken command (`2`), and a folder with no source files scans nothing: the text
 output says no source files were scanned instead of printing a clean audit.
+
+That last case still exits `0` by default, because an existing pipeline may scan
+a folder that is legitimately empty on some commits. If you would rather have CI
+fail when nothing was scanned — the usual choice for a path you believe always
+contains code — add the opt-in flag:
+
+```bash
+leaklens --scan src --fail-on-empty-scan
+```
+
+It prints `leaklens: no source files were scanned (--fail-on-empty-scan)` on
+stderr and exits `1`. `--fail-under` cannot catch this on its own: an empty scan
+scores 100, so a threshold above 100 is the only way it would fail, and that is
+not a valid setting. The GitHub Action exposes the same behaviour as the
+`fail-on-empty-scan: true` input.
+
 Step-by-step walkthrough that starts from a failing pipeline and ends at a
 passing one, with the workflow file and every command reproduced against
 `0.15.2`, is in [CI_LEAKAGE_TUTORIAL.md](CI_LEAKAGE_TUTORIAL.md).

@@ -185,3 +185,123 @@ def test_python_api_rejects_a_missing_target(tmp_path):
 def test_python_api_treats_an_empty_directory_as_an_empty_scan(tmp_path):
     assert scan_targets(tmp_path) == []
     assert scan_path(tmp_path) == []
+
+
+# --fail-on-empty-scan: opt-in strictness, default unchanged.
+
+FLAG = "--fail-on-empty-scan"
+
+
+def test_empty_scan_still_exits_zero_without_the_flag(tmp_path, capsys):
+    assert main(["--scan", str(tmp_path)]) == 0
+    out, err = capsys.readouterr()
+    assert "No source files were scanned" in out
+    assert "no source files were scanned" not in err
+
+
+def test_empty_scan_with_the_flag_exits_one(tmp_path, capsys):
+    assert main(["--scan", str(tmp_path), FLAG]) == 1
+    out, err = capsys.readouterr()
+    assert "No source files were scanned" in out
+    assert "No leakage found" not in out
+    assert "no source files were scanned" in err
+
+
+def test_dataset_only_directory_with_the_flag_exits_one(tmp_path, capsys):
+    (tmp_path / "data.csv").write_text("a,label\n1,0\n", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("not source\n", encoding="utf-8")
+    assert main(["--scan", str(tmp_path), FLAG]) == 1
+    assert "no source files were scanned" in capsys.readouterr().err
+
+
+def test_supported_source_directory_with_the_flag_exits_zero(tmp_path, capsys):
+    (tmp_path / "clean.py").write_text(CLEAN, encoding="utf-8")
+    assert main(["--scan", str(tmp_path), FLAG]) == 0
+    out, err = capsys.readouterr()
+    assert "No leakage found" in out
+    assert "no source files were scanned" not in err
+
+
+def test_mixed_directory_with_the_flag_exits_zero(tmp_path):
+    (tmp_path / "clean.py").write_text(CLEAN, encoding="utf-8")
+    (tmp_path / "data.csv").write_text("a\n1\n", encoding="utf-8")
+    assert main(["--scan", str(tmp_path), FLAG]) == 0
+
+
+def test_explicit_source_file_with_the_flag_exits_zero(tmp_path):
+    clean = tmp_path / "clean.py"
+    clean.write_text(CLEAN, encoding="utf-8")
+    assert main(["--scan", str(clean), FLAG]) == 0
+
+
+def test_explicit_dataset_file_with_the_flag_still_exits_two(tmp_path, capsys):
+    data = tmp_path / "data.csv"
+    data.write_text("a,label\n1,0\n", encoding="utf-8")
+    assert main(["--scan", str(data), FLAG]) == 2
+    assert "dataset" in capsys.readouterr().err
+
+
+def test_missing_path_with_the_flag_still_exits_two(tmp_path, capsys):
+    missing = tmp_path / "gone"
+    assert main(["--scan", str(missing), FLAG]) == 2
+    assert MISSING in capsys.readouterr().err
+
+
+def test_findings_with_the_flag_still_exit_one(tmp_path, capsys):
+    (tmp_path / "leaky.py").write_text(HIGH, encoding="utf-8")
+    assert main(["--scan", str(tmp_path), FLAG]) == 1
+    assert "no source files were scanned" not in capsys.readouterr().err
+
+
+def test_json_empty_scan_with_the_flag_exits_one_and_stays_json(tmp_path, capsys):
+    assert main(["--scan", str(tmp_path), "--json", FLAG]) == 1
+    out, err = capsys.readouterr()
+    payload = json.loads(out)
+    assert payload["scan"]["empty"] is True
+    assert payload["scan"]["files"] == 0
+    assert "no source files were scanned" in err
+
+
+def test_json_populated_scan_with_the_flag_exits_zero(tmp_path, capsys):
+    (tmp_path / "clean.py").write_text(CLEAN, encoding="utf-8")
+    assert main(["--scan", str(tmp_path), "--json", FLAG]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["scan"]["files"] == 1
+
+
+def test_flag_without_scan_is_a_usage_error(tmp_path, capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main([FLAG])
+    assert excinfo.value.code == 2
+    assert "--fail-on-empty-scan needs --scan" in capsys.readouterr().err
+
+
+def test_explicit_sql_file_with_the_flag_exits_zero(tmp_path):
+    # Reading SQL needs the optional sql extra; CI's test job installs dev only.
+    pytest.importorskip("sqlglot")
+    sql = tmp_path / "query.sql"
+    sql.write_text("SELECT a FROM t;\n", encoding="utf-8")
+    assert main(["--scan", str(sql), FLAG]) == 0
+
+
+def test_sql_directory_without_sql_flag_is_empty_with_the_flag(tmp_path, capsys):
+    (tmp_path / "query.sql").write_text("SELECT a FROM t;\n", encoding="utf-8")
+    assert main(["--scan", str(tmp_path), FLAG]) == 1
+    assert "no source files were scanned" in capsys.readouterr().err
+
+
+def test_sql_directory_with_sql_flag_is_not_empty(tmp_path):
+    pytest.importorskip("sqlglot")
+    (tmp_path / "query.sql").write_text("SELECT a FROM t;\n", encoding="utf-8")
+    assert main(["--scan", str(tmp_path), "--sql", FLAG]) == 0
+
+
+def test_dataset_audit_plus_empty_scan_with_the_flag_exits_one(tmp_path, capsys):
+    # Strictness applies to the scan portion: the run did audit the dataset, but
+    # the requested scan read nothing, so the flag still fails it.
+    dataset = tmp_path / "train.csv"
+    dataset.write_text("a,label\n1,0\n2,1\n", encoding="utf-8")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert main([str(dataset), "--target", "label", "--scan", str(empty), FLAG]) == 1
+    assert "no source files were scanned" in capsys.readouterr().err

@@ -30,7 +30,9 @@ scaler.fit(X_test)
 """
 
 
-def _action_args(path, fail_under, baseline=None, fail_on_new=None, sarif=None):
+def _action_args(
+    path, fail_under, baseline=None, fail_on_new=None, sarif=None, fail_on_empty=None
+):
     """Mirror action.yml: append each flag only when its input is set."""
     args = ["--scan", str(path)]
     if fail_under:
@@ -41,6 +43,8 @@ def _action_args(path, fail_under, baseline=None, fail_on_new=None, sarif=None):
         args += ["--fail-on-new"]
     if sarif:
         args += ["--sarif", str(sarif)]
+    if fail_on_empty:
+        args += ["--fail-on-empty-scan"]
     return args
 
 
@@ -53,7 +57,7 @@ def test_fail_under_input_is_optional_without_a_default():
 
 def test_baseline_fail_on_new_and_sarif_inputs_are_optional_without_defaults():
     text = ACTION.read_text(encoding="utf-8")
-    for name in ("baseline", "fail-on-new", "sarif"):
+    for name in ("baseline", "fail-on-new", "sarif", "fail-on-empty-scan"):
         block = text.split(f"  {name}:")[1].split("runs:")[0]
         assert "required: false" in block, name
         assert "default:" not in block, name
@@ -72,6 +76,9 @@ def test_action_wires_inputs_into_the_cli():
     assert 'if [[ "$LEAKLENS_FAIL_ON_NEW" == "true" ]]' in text
     assert "args+=(--fail-on-new)" in text
     assert 'args+=(--sarif "$LEAKLENS_SARIF")' in text
+    assert 'if [[ "$LEAKLENS_FAIL_ON_EMPTY_SCAN" == "true" ]]' in text
+    assert "args+=(--fail-on-empty-scan)" in text
+    assert "LEAKLENS_FAIL_ON_EMPTY_SCAN: ${{ inputs.fail-on-empty-scan }}" in text
     assert 'leaklens --scan "$INPUT_PATH" "${args[@]}"' in text
 
 
@@ -176,3 +183,16 @@ def test_sarif_input_writes_the_report_and_keeps_the_gate(tmp_path):
     assert main(_action_args(target, None, sarif=sarif)) == 1
     assert sarif.exists()
     assert '"version": "2.1.0"' in sarif.read_text(encoding="utf-8")
+
+
+def test_fail_on_empty_scan_input_defaults_off_and_fails_when_set(tmp_path, capsys):
+    empty = tmp_path / "src"
+    empty.mkdir()
+    assert main(_action_args(empty, None)) == 0
+    assert main(_action_args(empty, None, fail_on_empty=True)) == 1
+    assert "no source files were scanned" in capsys.readouterr().err
+
+
+def test_fail_on_empty_scan_input_passes_a_real_clean_scan(tmp_path):
+    (tmp_path / "clean.py").write_text(CLEAN, encoding="utf-8")
+    assert main(_action_args(tmp_path, None, fail_on_empty=True)) == 0

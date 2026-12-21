@@ -19,6 +19,9 @@ inputs:
   sarif:
     description: Optional path; write a SARIF 2.1.0 report for GitHub code scanning
     required: false
+  fail-on-empty-scan:
+    description: Optional; fail when --scan reads no source files (strict CI)
+    required: false
 runs:
   using: composite
   steps:
@@ -41,6 +44,9 @@ runs:
         if [[ -n "$LEAKLENS_SARIF" ]]; then
           args+=(--sarif "$LEAKLENS_SARIF")
         fi
+        if [[ "$LEAKLENS_FAIL_ON_EMPTY_SCAN" == "true" ]]; then
+          args+=(--fail-on-empty-scan)
+        fi
         leaklens --scan "$INPUT_PATH" "${args[@]}"
       shell: bash
       env:
@@ -49,3 +55,4 @@ runs:
         LEAKLENS_BASELINE: ${{ inputs.baseline }}
         LEAKLENS_FAIL_ON_NEW: ${{ inputs.fail-on-new }}
         LEAKLENS_SARIF: ${{ inputs.sarif }}
+        LEAKLENS_FAIL_ON_EMPTY_SCAN: ${{ inputs.fail-on-empty-scan }}
