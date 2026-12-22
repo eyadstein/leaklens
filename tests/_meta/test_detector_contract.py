@@ -149,6 +149,8 @@ def test_diagnostic_kinds_are_not_scored():
         "artifact_unsafe_format",
         "monitoring_drift_report",
         "monitoring_skew_report",
+        "dbt_unresolved_reference",
+        "dbt_dependency_cycle",
     }
 
 
@@ -159,6 +161,8 @@ def test_optional_kinds_declare_their_extra():
         "sql_split_predicate_missing",
         "sql_unresolved_column",
         "sql_future_window",
+        "dbt_unresolved_reference",
+        "dbt_dependency_cycle",
     ):
         assert manifest.BY_KIND[kind].requires == "sql"
         assert manifest.BY_KIND[kind].modalities == {"sql"}

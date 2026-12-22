@@ -122,8 +122,8 @@ leaklens doctor</code></pre>
                 <tr><td><code>arena</code></td><td>Three-model arena with MLflow tracking</td><td><code>pip install "leaklens-ml[arena]"</code></td></tr>
                 <tr><td><code>app</code></td><td>FastAPI service and Streamlit UI</td><td><code>pip install "leaklens-ml[app]"</code></td></tr>
                 <tr><td><code>api</code></td><td>Hardened public scan API without model deserialization</td><td><code>pip install "leaklens-ml[api]"</code></td></tr>
-                <tr><td><code>sql</code></td><td>Static SQL lineage checks via SQLGlot</td><td><code>pip install "leaklens-ml[sql]"</code></td></tr>
-                <tr><td><code>yaml</code></td><td>Pipeline and MLOps metadata audit via PyYAML</td><td><code>pip install "leaklens-ml[yaml]"</code></td></tr>
+                <tr><td><code>sql</code></td><td>Static SQL lineage checks and offline dbt project auditing via SQLGlot</td><td><code>pip install "leaklens-ml[sql]"</code></td></tr>
+                <tr><td><code>yaml</code></td><td>Pipeline/MLOps metadata and dbt source declarations via PyYAML (<code>leaklens dbt</code> needs <code>[sql,yaml]</code>)</td><td><code>pip install "leaklens-ml[yaml]"</code></td></tr>
                 <tr><td><code>taintwatch</code></td><td>Optional guard for <code>--llm</code></td><td><code>pip install "leaklens-ml[taintwatch]"</code></td></tr>
                 <tr><td><code>dev</code></td><td>pytest, ruff, bandit, pip-audit and release tools</td><td><code>pip install "leaklens-ml[dev]"</code></td></tr>
               </tbody>
@@ -307,6 +307,7 @@ leaklens --scan . --sarif leaklens.sarif</code></pre>
                 <tr><td><code>leaklens splits DATASET</code></td><td>Read-only COCO/YOLO/VOC declared-split overlap audit.</td></tr>
                 <tr><td><code>leaklens text TRAIN TEST</code></td><td>Text dedup, eval-fingerprint contamination and RAG index wiring; diagnostic only.</td></tr>
                 <tr><td><code>leaklens dl DIR</code></td><td>Training-run, config and artifact audit; diagnostic only, never loads a framework.</td></tr>
+                <tr><td><code>leaklens dbt PROJECT</code></td><td>Offline local ref()/source() lineage and model SQL audit (needs <code>[sql,yaml]</code>); exit 1 only with <code>--fail-on-findings</code>.</td></tr>
                 <tr><td><code>leaklens workspace</code></td><td>Start the local FastAPI scan workspace for source and dataset audits.</td></tr>
                 <tr><td><code>leaklens --version</code></td><td>Print the installed version and exit.</td></tr>
               </tbody>

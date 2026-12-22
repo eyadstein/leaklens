@@ -24,8 +24,8 @@ def test_every_report_payload_names_the_schema() -> None:
     """One stamp per payload: images, text, dl, splits and the data audit."""
     stamps = re.findall(r'"\$schema":\s*REPORT_SCHEMA_URL', _source())
 
-    assert len(stamps) == 5, (
-        f"expected 5 report payloads to name the schema, found {len(stamps)}"
+    assert len(stamps) == 6, (
+        f"expected 6 report payloads to name the schema, found {len(stamps)}"
     )
 
 

@@ -46,6 +46,8 @@ _DIAGNOSTIC_KINDS = frozenset(
         "artifact_unsafe_format",
         "monitoring_drift_report",
         "monitoring_skew_report",
+        "dbt_unresolved_reference",
+        "dbt_dependency_cycle",
     }
 )
 
@@ -643,6 +645,35 @@ DETECTORS: tuple[Detector, ...] = (
         ),
         scored=False,
         modalities=("tabular",),
+    ),
+    # Offline dbt lineage audit. Both kinds are diagnostics and never score.
+    _entry(
+        "dbt_unresolved_reference",
+        "code",
+        "low",
+        "dbt_unresolved_reference",
+        no_bench_reason=(
+            "dbt template/project failure mode; covered by tests/test_dbt.py and "
+            "the dbt cases in leaklens.bench_sql, not a standalone numeric benchmark."
+        ),
+        scored=False,
+        requires="sql",
+        modalities=("sql",),
+        introduced="unreleased",
+    ),
+    _entry(
+        "dbt_dependency_cycle",
+        "code",
+        "medium",
+        "dbt_dependency_cycle",
+        no_bench_reason=(
+            "dbt graph topology diagnostic; covered by tests/test_dbt.py and "
+            "the dbt cases in leaklens.bench_sql, not a standalone numeric benchmark."
+        ),
+        scored=False,
+        requires="sql",
+        modalities=("sql",),
+        introduced="unreleased",
     ),
 )
 

@@ -9,6 +9,7 @@ from the schema fails here instead of in a consumer.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -96,3 +97,14 @@ def test_the_splits_json_validates(tmp_path, capsys):
     payload = printed(capsys)
     validate(payload)
     assert payload["findings"][0]["kind"] == "image_split_overlap"
+
+
+def test_the_dbt_json_validates(capsys):
+    pytest.importorskip("sqlglot", reason="the dbt surface needs the sql extra")
+    pytest.importorskip("yaml", reason="the dbt surface needs the yaml extra")
+    fixture = Path(__file__).resolve().parents[1] / "examples" / "dbt_project"
+
+    assert main(["dbt", str(fixture), "--target", "label", "--json"]) == 0
+    payload = printed(capsys)
+    validate(payload)
+    assert payload["dbt"]["project"] == "shop_dbt"

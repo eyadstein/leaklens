@@ -123,8 +123,8 @@ jobs:
           python-version: "3.11"
       # SQLGlot is optional: the default matrix must stay green without it,
       # so the SQL tests and benchmark get their own extra-enabled job.
-      - run: pip install -e ".[dev,app,sql]"
-      - run: pytest tests/test_sqlscan.py tests/test_wave3_integration.py -q
+      - run: pip install -e ".[dev,app,sql,yaml]"
+      - run: pytest tests/test_sqlscan.py tests/test_wave3_integration.py tests/test_dbt.py -q
       - run: python -m leaklens.bench_sql
   security:
     runs-on: ubuntu-latest

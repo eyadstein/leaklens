@@ -12,6 +12,7 @@ Requires the optional ``sql`` extra; without SQLGlot the benchmark reports
 
 from __future__ import annotations
 
+import importlib.util
 import statistics
 import sys
 import time
@@ -19,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .sqlscan import available, scan_sql
+
+DBT_FIXTURE = Path(__file__).resolve().parent.parent / "examples" / "dbt_project"
 
 SCHEMA = {
     "orders": {
@@ -51,6 +54,40 @@ class SqlCase:
     split_column: str | None = None
     expect_parse: bool = True
     expect_diagnostic: bool = False
+
+
+@dataclass(frozen=True)
+class DbtCase:
+    name: str
+    category: str
+    dialect: str
+    target: str | None
+    leaky: bool
+    expected: str = ""
+    models: int = 3
+    sources: int = 1
+    edges: int = 3
+    unresolved: int = 0
+
+
+def _dbt_cases() -> list[DbtCase]:
+    return [
+        DbtCase(
+            "dbt fixture resolves lineage and reports target feature",
+            "dbt",
+            "ansi",
+            "label",
+            True,
+            "sql_target_as_feature",
+        ),
+        DbtCase(
+            "dbt fixture resolved graph is clean for an unrelated target",
+            "dbt",
+            "ansi",
+            "unrelated_column",
+            False,
+        ),
+    ]
 
 
 def _build_cases() -> list[SqlCase]:
@@ -212,11 +249,57 @@ def _build_cases() -> list[SqlCase]:
     ]
 
 
+def _dbt_skip_reason() -> str | None:
+    if not DBT_FIXTURE.is_dir():
+        return "the committed examples/dbt_project fixture is not present"
+    if importlib.util.find_spec("yaml") is None:
+        return 'the PyYAML extra is not installed; pip install "leaklens-ml[yaml]"'
+    return None
+
+
+def _score_case(
+    *,
+    case_name: str,
+    category: str,
+    dialect: str,
+    leaky: bool,
+    expected: str,
+    correct: bool,
+    detected: bool,
+    kinds: set[str],
+    elapsed: float,
+    rows: list[dict],
+    errors: list[str],
+    stats: dict[str, int],
+) -> None:
+    if leaky and correct:
+        stats["tp"] += 1
+    elif leaky:
+        stats["fn"] += 1
+        errors.append(f"missed: {case_name} (expected {expected})")
+    elif not correct:
+        stats["fp"] += 1
+        errors.append(f"false alarm: {case_name} -> {sorted(kinds)}")
+    else:
+        stats["tn"] += 1
+    rows.append(
+        {
+            "name": case_name,
+            "category": category,
+            "dialect": dialect,
+            "leaky": leaky,
+            "detected": detected,
+            "kinds": ", ".join(sorted(kinds)) or "-",
+            "ms": elapsed * 1000.0,
+        }
+    )
+
+
 def evaluate() -> dict:
     if not available():
         return {"unavailable": True, "rows": [], "errors": []}
     rows, errors = [], []
-    tp = fp = tn = fn = 0
+    stats = {"tp": 0, "fp": 0, "tn": 0, "fn": 0}
     for case in _build_cases():
         start = time.perf_counter()
         try:
@@ -244,27 +327,71 @@ def evaluate() -> dict:
                 or (not case.leaky and not detected)
             )
         )
-        if case.leaky and correct:
-            tp += 1
-        elif case.leaky:
-            fn += 1
-            errors.append(f"missed: {case.name} (expected {case.expected})")
-        elif not correct:
-            fp += 1
-            errors.append(f"false alarm: {case.name} -> {sorted(kinds)}")
-        else:
-            tn += 1
-        rows.append(
-            {
-                "name": case.name,
-                "category": case.category,
-                "dialect": case.dialect,
-                "leaky": case.leaky,
-                "detected": detected,
-                "kinds": ", ".join(sorted(kinds)) or "-",
-                "ms": elapsed * 1000.0,
-            }
+        _score_case(
+            case_name=case.name,
+            category=case.category,
+            dialect=case.dialect,
+            leaky=case.leaky,
+            expected=case.expected,
+            correct=correct,
+            detected=detected,
+            kinds=kinds,
+            elapsed=elapsed,
+            rows=rows,
+            errors=errors,
+            stats=stats,
         )
+
+    dbt_skip = _dbt_skip_reason()
+    if dbt_skip is None:
+        from .analysis.dbt import audit_dbt
+
+        for case in _dbt_cases():
+            start = time.perf_counter()
+            payload: dict = {}
+            findings = []
+            failed = False
+            try:
+                report = audit_dbt(
+                    DBT_FIXTURE,
+                    target=case.target,
+                    dialect=case.dialect,
+                )
+                findings = list(report.findings)
+                payload = report.to_dict()
+            except Exception as exc:  # noqa: BLE001 - benchmark reports the failure
+                failed = True
+                errors.append(f"{case.name}: raised {type(exc).__name__}: {exc}")
+            elapsed = time.perf_counter() - start
+            kinds = {finding.kind for finding in findings}
+            detected = any(kind in LEAKAGE_KINDS for kind in kinds)
+            graph_ok = (
+                not failed
+                and len(payload.get("models", [])) == case.models
+                and len(payload.get("sources", [])) == case.sources
+                and len(payload.get("edges", [])) == case.edges
+                and len(payload.get("unresolved", [])) == case.unresolved
+            )
+            correct = graph_ok and (
+                (case.leaky and case.expected in kinds)
+                or (not case.leaky and not detected)
+            )
+            _score_case(
+                case_name=case.name,
+                category=case.category,
+                dialect=case.dialect,
+                leaky=case.leaky,
+                expected=case.expected,
+                correct=correct,
+                detected=detected,
+                kinds=kinds,
+                elapsed=elapsed,
+                rows=rows,
+                errors=errors,
+                stats=stats,
+            )
+
+    tp, fp, tn, fn = stats["tp"], stats["fp"], stats["tn"], stats["fn"]
     precision = tp / (tp + fp) if tp + fp else 1.0
     recall = tp / (tp + fn) if tp + fn else 1.0
     f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
@@ -284,6 +411,7 @@ def evaluate() -> dict:
         "fp_rate": fp / (fp + tn) if fp + tn else 0.0,
         "rows": rows,
         "errors": errors,
+        "dbt_skipped": dbt_skip,
         "runtime_total_ms": sum(times),
         "runtime_median_ms": statistics.median(times) if times else 0.0,
         "runtime_max_ms": max(times) if times else 0.0,
@@ -309,9 +437,21 @@ def markdown(metrics: dict) -> str:
             f"{row['ms']:.1f} |"
         )
     miss = "\n".join(f"- {error}" for error in metrics["errors"]) or "- none"
+    caveats = (
+        "These are hand-written synthetic queries with clear labels; they do not "
+        "estimate real-warehouse precision or recall. Lineage depends on declared "
+        "dialects and optional schema maps, and unresolved lineage is reported as "
+        "a low diagnostic instead of a guessed target relationship. The dbt cases "
+        "resolve the committed three-model, one-source fixture offline; missing "
+        "models, unsupported macros and cycles are reported unresolved/refused "
+        "rather than guessed."
+    )
+    if metrics.get("dbt_skipped"):
+        caveats += f"\n\nThe dbt cases did not run: {metrics['dbt_skipped']}."
     return (
         "# SQL lineage benchmark\n\n"
-        "Sanitized, deterministic synthetic SQL for the optional lineage scanner. "
+        "Sanitized, deterministic synthetic SQL and an offline dbt fixture for "
+        "the optional lineage scanner. "
         "Times are wall-clock on the machine that generated this file.\n\n"
         "## Metrics\n\n"
         "| Metric | Value |\n|---|---:|\n"
@@ -330,11 +470,7 @@ def markdown(metrics: dict) -> str:
         f"| Slowest case | {metrics['runtime_max_ms']:.0f} ms |\n\n"
         "## Cases\n\n" + "\n".join(table) + "\n\n"
         "## Misclassified cases\n\n" + miss + "\n\n"
-        "## Caveats\n\n"
-        "These are hand-written synthetic queries with clear labels; they do not "
-        "estimate real-warehouse precision or recall. Lineage depends on declared "
-        "dialects and optional schema maps, and unresolved lineage is reported as "
-        "a low diagnostic instead of a guessed target relationship.\n"
+        "## Caveats\n\n" + caveats + "\n"
     )
 
 

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **Offline dbt project lineage and leakage auditing (`leaklens dbt PROJECT`).**
+  Reads `dbt_project.yml`, configured model directories, `.sql` models and YAML
+  `sources:` without installing or running dbt, executing Jinja, importing
+  project code or connecting to a database. Literal local/current-project
+  `ref()` and `source()` calls resolve to model/source edges; missing, duplicate,
+  external-package, dynamic, macro or control-flow references are reported as
+  unresolved rather than guessed. Resolved model SQL is rendered with
+  placeholders and passed to the existing SQL scanner (preserving line numbers
+  and SQL severities), while `dbt_unresolved_reference` (low) and
+  `dbt_dependency_cycle` (medium) are diagnostic-only. JSON keeps report-1 and
+  adds a `dbt` graph section with project-relative paths. Needs the existing
+  `[sql,yaml]` extras; default exit stays `0` unless `--fail-on-findings`.
+  Covered by `tests/test_dbt.py`, the committed `examples/dbt_project` fixture
+  and two dbt cases in `docs/SQL_BENCHMARK.md`.
 - **The Streamlit UI accepts gzip and ZIP dataset uploads.** The three dataset
   uploaders (training, optional test and arena) now accept `.csv`, `.gz` and
   `.zip` and read them through the same bounded archive reader as the CLI and

@@ -150,6 +150,7 @@ Shorter versions ran on LinkedIn: a [feed post](https://www.linkedin.com/feed/up
 | Images (optional) | near-duplicate images across train/test folders, exact and perceptual clusters |
 | Declared image splits | COCO, YOLO and VOC split declarations compared for overlap (`leaklens splits`) |
 | SQL (optional) | target used as a feature through confirmed lineage, future window frames, queries with no split predicate |
+| dbt projects (optional) | offline model/source graph from literal `ref()`/`source()`; unresolved references and cycles reported, never guessed (`leaklens dbt`) |
 | Text (optional) | train/eval duplicates, evaluation contamination, RAG index wiring, caller-supplied embedding similarity |
 | Deep learning (optional) | split overlap, training-protocol mismatches, unsafe checkpoint formats, missing seeds |
 | Pipeline metadata (optional) | DVC and serialized pipeline lineage, parameter drift, missing digests, unpinned dependencies |
@@ -289,8 +290,8 @@ Optional extras:
 | `images` | near-duplicate image check (`leaklens images`) through Pillow |
 | `app` | FastAPI service and Streamlit UI |
 | `api` | hardened public live-scan API (no Streamlit) |
-| `sql` | SQL lineage analysis through SQLGlot |
-| `yaml` | YAML pipeline and training configs |
+| `sql` | SQL lineage analysis through SQLGlot (also needed by `leaklens dbt`) |
+| `yaml` | YAML pipeline and training configs, and dbt project/source declarations (`leaklens dbt` needs `[sql,yaml]`) |
 | `taintwatch` | optional information-flow guard for `--llm` |
 
 ```sh
@@ -309,6 +310,7 @@ python -m pip install "leaklens-ml[parquet,images]"
 | `leaklens images TRAIN TEST` | find near-duplicate images across splits |
 | `leaklens text TRAIN TEST` | compare text corpora for contamination |
 | `leaklens dl DIR` | audit deep-learning code, configs and artifacts |
+| `leaklens dbt PROJECT` | audit a local dbt project offline: static lineage and model SQL |
 | `leaklens workspace [DIR]` | serve the local interactive workspace |
 | `leaklens verify MANIFEST` | verify an audit manifest offline |
 | `leaklens init` | write a starter `.leaklens.toml` and print the pre-commit snippet |
@@ -328,7 +330,7 @@ leaklens --scan . --intelligence --graph-out evidence.mmd
 | Code | Meaning |
 |---|---|
 | `0` | The audit ran and the gate passed. |
-| `1` | The audit ran and the gate failed: a non-diagnostic high-severity finding, a trust score below `--fail-under`, `--fail-on-new` with a new non-diagnostic finding, or `--fail-on-empty-scan` on a `--scan` run that read no source files. Diagnostic findings never fail it. `splits` and `images` use `1` for an overlap finding or, with `--fail-under`, a trust score below it; `text` and `dl` use it only with `--fail-on-findings`. |
+| `1` | The audit ran and the gate failed: a non-diagnostic high-severity finding, a trust score below `--fail-under`, `--fail-on-new` with a new non-diagnostic finding, or `--fail-on-empty-scan` on a `--scan` run that read no source files. Diagnostic findings never fail it. `splits` and `images` use `1` for an overlap finding or, with `--fail-under`, a trust score below it; `text`, `dl` and `dbt` use it only with `--fail-on-findings`. |
 | `2` | The command could not run: bad arguments, a missing/unreadable/malformed input, an invalid config or baseline, a resource limit, an unwritable report path, or a missing optional extra. |
 | `130` | Interrupted with Ctrl+C. |
 
@@ -458,6 +460,7 @@ The base install covers CSV/JSON/JSONL datasets, code scanning, split checks and
 | Drift, pipeline metadata, text, deep learning, AI hypotheses | `--drift`, `--pipeline`, `leaklens text`, `leaklens dl`, `--ai` | base (`[yaml]` for DVC/YAML) | diagnostic: score and exit unchanged (`--fail-on-findings` for text and deep learning) |
 | Image near-duplicates | `leaklens images` | `[images]` | exit 1 on a high-severity finding |
 | SQL lineage | `--sql` | `[sql]` | exit 1 on a high-severity finding |
+| Offline dbt project | `leaklens dbt` | `[sql,yaml]` | exit 1 only with `--fail-on-findings` (resolved model SQL findings still affect the score) |
 | Model arena | `--arena` | `[arena]` | writes `models/best.joblib` |
 | API, UI, workspace | `python -m leaklens.api`, `streamlit`, `leaklens workspace` | `[app]` | not a scan gate |
 | Public live-scan API | `python -m leaklens.public_api` (or `uvicorn leaklens.public_api:app`) | `[api]` | not a scan gate |
@@ -526,10 +529,11 @@ All benchmarks are hand-written regression guards shaped around supported rules.
 - LeakLens measures statistical association, not domain semantics. A column that only becomes known after the outcome - `duration` in the UCI Bank Marketing data is the standard example - can be unavailable at prediction time and still fall below the leak threshold, so it is not reported. Check when each feature becomes available.
 - An Excel workbook is read from its first sheet by default; `--sheet NAME` selects another worksheet (matched exactly, then case-insensitively when unambiguous). LeakLens names any sheets it ignored.
 - A duplicated column header is ambiguous: pandas renames the later occurrence (`a` becomes `a.1`). Selecting a duplicated `--target`, `--time` or `--group` is refused with exit 2 and the positions are named; `--allow-duplicate-headers` keeps the old first-occurrence behaviour. Duplicates that are not selected are announced but still audited as separate columns. A target column with some empty labels is announced because the target-leak checks skip unlabelled rows; an entirely empty target remains an exit-2 error.
-- Diagnostic engines (drift, pipeline, text, deep learning, AI, monitoring intake) never change the trust score or exit code, and AI hypotheses are capped at medium severity and remain experimental.
+- Diagnostic engines (drift, pipeline, text, deep learning, AI, monitoring intake, and dbt unresolved/cycle findings) never change the trust score or exit code; resolved dbt model SQL findings retain their normal SQL severities, and `leaklens dbt` exits 1 only with `--fail-on-findings`. AI hypotheses are capped at medium severity and remain experimental.
 - Missingness findings cap at medium severity and never modify data or splits.
 - Compressed dataset input is limited to gzip (concatenated members and up to 3 nested layers) and ZIP with exactly one eligible dataset file. ZIP metadata entries (`__MACOSX/`, `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`) are ignored; zero or multiple eligible files, traversal/absolute/drive/UNC paths, symlinks and special members, encrypted entries, duplicate names and excessive member counts are rejected before extraction. Limits are 256 MiB compressed source, 256 MiB decompressed per layer, 4,096 members, a 1 MiB first line/header and a 1,000:1 ratio once output passes 8 MiB; they are constants, not CLI options. The streaming engine rejects compressed inputs.
 - Image hashing has documented blind spots (colour-only differences, crops beyond 5%, letterboxing), and declared-split checks compare file bytes only, not perceptual similarity.
+- Offline dbt auditing resolves only literal local `ref()`/`source()` calls plus metadata `config(...)` and comments. External packages, dynamic references, macros, Jinja control-flow blocks, ephemeral/incremental state and warehouse catalogs are reported as unresolved, never guessed; their model SQL is not scanned. It needs both `[sql]` and `[yaml]`, never runs dbt and never connects to a database.
 - Python 3.13 is outside the CI matrix and is not claimed as verified.
 
 ## Security and privacy
@@ -583,7 +587,7 @@ repos:
 The latest published release is **0.15.2**. Release history, and the changes
 in each release, live in [CHANGELOG.md](CHANGELOG.md), not in this file.
 
-Implemented: dataset, split and code detectors; missingness; model arena; API and workspace; HTML, SARIF, JSON and badge reports; baselines and suppressions; the evidence graph and investigation plans; group leakage; image clustering and declared-split audits; and the opt-in SQL, text, deep-learning, drift, pipeline and AI engines.
+Implemented: dataset, split and code detectors; missingness; model arena; API and workspace; HTML, SARIF, JSON and badge reports; baselines and suppressions; the evidence graph and investigation plans; group leakage; image clustering and declared-split audits; and the opt-in SQL, offline dbt project, text, deep-learning, drift, pipeline and AI engines.
 
 Planned work and open design questions are tracked in [ROADMAP.md](ROADMAP.md), the longer-term [AI/ML expansion roadmap](docs/AI_ML_EXPANSION_ROADMAP.md) and [Issues](https://github.com/eyadstein/leaklens/issues). Proposed items there are not commitments. The full documentation index is the [docs site](https://eyadstein.github.io/leaklens/docs.html).
 

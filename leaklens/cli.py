@@ -872,6 +872,66 @@ def dl(argv) -> int:
     return 1 if a.fail_on_findings and findings else 0
 
 
+def dbt(argv) -> int:
+    p = argparse.ArgumentParser(
+        prog="leaklens dbt",
+        description=(
+            "Audit a local dbt project offline: resolve literal ref()/source() "
+            "lineage, then run SQL leakage checks on each model"
+        ),
+    )
+    p.add_argument("project", help="dbt project directory containing dbt_project.yml")
+    p.add_argument("--target", help="target column to check in model SQL")
+    p.add_argument(
+        "--sql-dialect",
+        default="ansi",
+        help="explicit SQL dialect (default: ansi)",
+    )
+    p.add_argument("--json", action="store_true")
+    p.add_argument(
+        "--fail-on-findings",
+        action="store_true",
+        help="exit 1 when any dbt diagnostic or SQL finding is reported",
+    )
+    a = p.parse_args(argv)
+    try:
+        from .analysis.dbt import DbtError, DbtUnavailable, audit_dbt
+
+        report = audit_dbt(a.project, target=a.target, dialect=a.sql_dialect)
+    except (DbtError, DbtUnavailable) as exc:
+        p.error(str(exc))
+
+    findings = list(report.findings)
+    sections = assemble.build(findings)
+    rep = {
+        "$schema": REPORT_SCHEMA_URL,
+        "trust_score": sections.trust_score,
+        "counts": sections.counts,
+        "findings": sections.findings,
+        "policy": sections.policy,
+        "resolved": sections.resolved,
+        "dbt": report.to_dict(),
+    }
+    if a.json:
+        print(json.dumps(rep, indent=2))
+    else:
+        graph = rep["dbt"]
+        print(f"LeakLens trust score: {rep['trust_score']}/100")
+        print(
+            f"dbt project {graph['project']}: {len(graph['models'])} model(s), "
+            f"{len(graph['sources'])} source(s), {len(graph['edges'])} edge(s), "
+            f"{len(graph['unresolved'])} unresolved"
+        )
+        for finding in sections.findings:
+            print(
+                f"[{finding['severity'].upper()}] {finding['kind']} :: "
+                f"{finding['column']} :: {finding['detail']}"
+            )
+        if not findings:
+            print("No dbt leakage found.")
+    return 1 if a.fail_on_findings and findings else 0
+
+
 def doctor(argv) -> int:
     from importlib import metadata as _meta
 
@@ -1077,6 +1137,8 @@ def main(argv=None) -> int:
         return text(argv[1:])
     if argv and argv[0] == "dl":
         return dl(argv[1:])
+    if argv and argv[0] == "dbt":
+        return dbt(argv[1:])
     if argv and argv[0] == "doctor":
         return doctor(argv[1:])
     if argv and argv[0] == "workspace":

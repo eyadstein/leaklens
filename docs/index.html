@@ -245,7 +245,7 @@ feeds the split</code></pre>
       <div class="section-head">
         <p class="eyebrow">Coverage</p>
         <h2 id="detections-title">What LeakLens looks for</h2>
-        <p class="lead">66 detector kinds across code, datasets, splits, SQL, text, images and deep-learning artifacts. Each finding names the exact rule, the line or column, and a concrete fix. Severity reflects how confident the check is — not how scary the label sounds.</p>
+        <p class="lead">68 detector kinds across code, datasets, splits, SQL, dbt, text, images and deep-learning artifacts. Each finding names the exact rule, the line or column, and a concrete fix. Severity reflects how confident the check is — not how scary the label sounds.</p>
       </div>
 
       <div class="pathway">
@@ -346,7 +346,7 @@ feeds the split</code></pre>
 
       <p class="detection-empty" data-detect-empty hidden>No detectors in this category. <button class="chip" type="button" data-filter-reset>Show all detectors</button></p>
 
-      <p class="detections-note">Also covered: group and entity overlap (<code>--group</code>), near-duplicate images across folders (<code>leaklens images</code>), declared COCO/YOLO/VOC split overlap (<code>leaklens splits</code>), SQL lineage (<code>--sql</code>), text contamination and RAG wiring (<code>leaklens text</code>), training-run provenance (<code>leaklens dl</code>), notebook cell ordering, fit-on-eval-data, preprocessing outside CV, frequency encoding, fill/one-hot/temporal leakage, and repeated test-set reuse. The full list with severities lives in the <a href="docs.html#detections">documentation</a>.</p>
+      <p class="detections-note">Also covered: group and entity overlap (<code>--group</code>), near-duplicate images across folders (<code>leaklens images</code>), declared COCO/YOLO/VOC split overlap (<code>leaklens splits</code>), SQL lineage (<code>--sql</code>), offline dbt project lineage and model SQL (<code>leaklens dbt</code>), text contamination and RAG wiring (<code>leaklens text</code>), training-run provenance (<code>leaklens dl</code>), notebook cell ordering, fit-on-eval-data, preprocessing outside CV, frequency encoding, fill/one-hot/temporal leakage, and repeated test-set reuse. The full list with severities lives in the <a href="docs.html#detections">documentation</a>.</p>
     </div>
   </section>
 
@@ -468,7 +468,7 @@ feeds the split</code></pre>
       <div class="section-head">
         <p class="eyebrow">Get started</p>
         <h2 id="install-title">Three commands to a trust score</h2>
-        <p class="lead">The base install handles CSV, JSON, dataset audits, code scans and every report format. Optional extras add Parquet, Feather, Excel, images, SQL lineage, YAML pipeline metadata, the model arena, and the API/UI.</p>
+        <p class="lead">The base install handles CSV, JSON, dataset audits, code scans and every report format. Optional extras add Parquet, Feather, Excel, images, SQL lineage, offline dbt projects, YAML pipeline metadata, the model arena, and the API/UI.</p>
       </div>
       <div class="steps">
         <div class="step">

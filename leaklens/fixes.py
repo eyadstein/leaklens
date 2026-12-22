@@ -65,6 +65,8 @@ FIXES = {
     "dl_split_overlap": "Split the source data once into disjoint train/eval datasets (or group-split before augmentation) and never evaluate on the training objects. For a Subset split, verify the index sets are disjoint; for transforms, use a deterministic evaluation transform without random resize, crop, flip or jitter.",
     "dl_training_protocol_mismatch": "Make the declared protocol executable: an early-stopping patience smaller than max_epochs, a positive learning rate, and a scheduler horizon (T_max/total_steps/step_size) that covers the planned steps. Otherwise the run cannot follow the protocol the config claims.",
     "artifact_unsafe_format": "Do not load the checkpoint. Re-export metadata as safetensors, ONNX or JSON, or provide a checksum and the training config, so LeakLens can audit the artifact without deserializing it. Treat any pickle-based model file from an untrusted source as executable code.",
+    "dbt_unresolved_reference": "Make the ref()/source() target literal and declared inside this dbt project (or remove the unsupported Jinja macro/block). LeakLens reports unresolved relations conservatively and never guesses; resolve the project graph before trusting the SQL scan.",
+    "dbt_dependency_cycle": "Break the model dependency cycle so the dbt DAG is acyclic; re-run leaklens dbt after fixing the ref() chain or self-reference.",
 }
 
 

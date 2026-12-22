@@ -9,6 +9,13 @@ database. It needs the `sql` extra:
 pip install "leaklens-ml[sql]"
 ```
 
+Offline dbt project auditing also needs the `yaml` extra for `dbt_project.yml`
+and source declarations:
+
+```sh
+pip install "leaklens-ml[sql,yaml]"
+```
+
 SQLGlot (MIT, evaluated at 30.17.0; the extra requires `>=25`) parses the query
 and resolves column lineage through CTEs, derived tables, joins, unions and
 aggregate aliases. Every branch of a `UNION`, `UNION ALL`, `INTERSECT` or
@@ -101,11 +108,61 @@ API: `POST /scan` with `"name": "query.sql"` and optional `dialect`, `target`,
 `split_column` and `schema_map`. A missing SQLGlot install returns HTTP 422
 with the install command; nothing else about `/scan` changes.
 
+## Offline dbt projects
+
+`leaklens dbt PROJECT` imports a local dbt project without installing dbt,
+connecting to a database or executing project code. It reads `dbt_project.yml`,
+the configured model directories, `.sql` models and YAML `sources:`
+declarations; it never runs dbt, Jinja or SQL, never imports a project module
+and never writes to the project.
+
+Design note - what is **resolved**, what is **refused**, and why:
+
+| Situation | Result | Why |
+|---|---|---|
+| `ref('model')` naming one model in this project | Model-to-model edge; `ref(current_project, 'model')` resolves the same way | Literal declarations can be checked against the local model index without running Jinja |
+| `ref('other_package', 'model')` | Unresolved (`external_package`), no edge | Installed packages and their model graphs are outside the project directory and are not read |
+| Missing model name, duplicate model name, missing or duplicate `source()` | Unresolved (`missing_model`, `ambiguous_model`, `missing_source`, `ambiguous_source`), no edge | Guessing a parent would fabricate lineage |
+| Non-literal arguments, filters, keyword arguments or unknown functions | Unresolved; the model's SQL scan is skipped (`sql_analyzed: false`) | Evaluating arbitrary Jinja or user macros is not safe offline |
+| `{{ config(...) }}` metadata and `{# ... #}` comments | Stripped with line numbers preserved; `{{ this }}` rewrites to the current model | These do not change which local relation is referenced |
+| `{% ... %}` blocks or unclosed delimiters | Unresolved; the model's SQL scan is skipped | Control flow changes the emitted SQL and is not interpreted |
+| Model dependency cycle | `dbt_dependency_cycle` diagnostic listing the cycle | Cycles are a graph integrity issue and are not silently broken |
+
+Resolved model SQL is rendered with deterministic placeholder relation names
+and passed to the existing single-query scanner, keeping `path:line`
+locations and reusing `sql_target_as_feature`, `sql_future_window`,
+`sql_split_predicate_missing` and `sql_unresolved_column`. Model findings keep
+their existing severities (the target feature remains `high` and scored);
+`dbt_unresolved_reference` (low) and `dbt_dependency_cycle` (medium) are
+additive diagnostics that never change `leakage.score()` or another command's
+exit code. The existing `--scan --sql` behaviour is unchanged and does not
+require PyYAML.
+
+```sh
+leaklens dbt path/to/dbt_project --target label --sql-dialect postgres --json
+```
+
+The command exits `0` after an audit, even when findings are reported, unless
+`--fail-on-findings` is passed; then any finding exits `1`. Invalid project
+structure, an unsupported dialect or missing optional extras exit `2` with an
+install hint. JSON reports keep the common report-1 fields and add a `dbt`
+section with project name, dialect, model/source nodes, resolved edges,
+unresolved references, cycles and isolated models. Paths are project-relative
+POSIX strings; absolute project paths are never emitted.
+
+The committed fixture `examples/dbt_project/` has three models and one declared
+source, resolves offline, and is exercised by `tests/test_dbt.py` and the SQL
+benchmark. A model missing its parent and an unsupported macro are covered as
+negative cases that report unresolved rather than guessing.
+
 ## Limitations
 
 - SQLGlot resolves lineage inside one statement. It does not know view
-  definitions, dbt models, UDF bodies, temporary tables or catalog metadata
-  beyond the schema map you supply.
+  definitions, UDF bodies, temporary tables or catalog metadata beyond the
+  schema map you supply. dbt support is limited to the static local
+  `ref()`/`source()` subset above: external packages, dynamic references,
+  macros, Jinja control flow, ephemeral/incremental state and warehouse
+  catalogs are reported as unresolved, never resolved or guessed.
 - `SELECT *` cannot be expanded without a schema; it becomes an unresolved
   diagnostic.
 - An unqualified column over multiple source tables is treated as unresolved
