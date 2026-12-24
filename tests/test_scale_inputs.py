@@ -339,3 +339,45 @@ def test_measured_record_size_shrinks_the_chunk(tmp_path):
         iter_chunks(path, wide, _budget(memory_bytes=32 * 1024 * 1024, chunk_rows=100))
     )
     assert max(len(chunk) for chunk in chunks) <= 2
+
+
+def test_chunked_na_values_match_the_whole_file_parse(tmp_path):
+    rows = ["a,b"] + [
+        f"{'-' if index % 3 == 0 else index},{'NA' if index % 4 == 0 else f'v{index}'}"
+        for index in range(10)
+    ]
+    path = _write_csv(tmp_path, "\n".join(rows) + "\n")
+    budget = _budget(chunk_rows=3)
+    schema = probe(path, budget, na_values="-", keep_default_na=False)
+    chunks = list(
+        iter_chunks(path, schema, budget, na_values="-", keep_default_na=False)
+    )
+    frame = pd.concat(chunks, ignore_index=True)
+    whole = read_dataset(path, na_values="-", keep_default_na=False)
+    pd.testing.assert_frame_equal(
+        frame.reset_index(drop=True), whole.reset_index(drop=True)
+    )
+    assert frame["a"].isna().sum() == 4
+    assert frame["b"].isna().sum() == 0
+    assert frame["b"].tolist()[0] == "NA"
+
+
+def test_streaming_refuses_na_declaration_for_non_csv_and_invalid_options(tmp_path):
+    path = tmp_path / "data.jsonl"
+    path.write_text('{"a": 1}\n{"a": "-"}\n', encoding="utf-8")
+    with pytest.raises(ScaleError) as exc:
+        probe(path, _budget(), na_values="-")
+    assert exc.value.kind == "format"
+    assert "CSV and TSV" in exc.value.message
+
+    csv_path = _write_csv(tmp_path, "a,b\n1,2\n")
+    with pytest.raises(ScaleError) as exc:
+        probe(csv_path, _budget(), na_values="")
+    assert exc.value.kind == "input"
+    with pytest.raises(ScaleError) as exc:
+        probe(csv_path, _budget(), keep_default_na="yes")
+    assert exc.value.kind == "input"
+    schema = probe(csv_path, _budget())
+    with pytest.raises(ScaleError) as exc:
+        list(iter_chunks(csv_path, schema, _budget(), na_values=""))
+    assert exc.value.kind == "input"

@@ -82,6 +82,48 @@ _FORMATS = {
 
 MAX_CONTAINER_UNCOMPRESSED_BYTES = DEFAULT_LIMITS.max_uncompressed_bytes  # 256 MiB
 
+MAX_NA_VALUES = 100
+MAX_NA_VALUE_CHARS = 100
+
+
+def parse_na_values(values) -> tuple[str, ...] | None:
+    """Validate declared NA sentinels for CSV/TSV input.
+
+    ``None`` means use pandas' defaults unchanged.  A comma-separated string or
+    sequence is trimmed, deduplicated and bounded; empty entries are rejected so
+    a typo cannot silently disable the declaration.
+    """
+    if values is None:
+        return None
+    if isinstance(values, str):
+        items = values.split(",")
+    elif isinstance(values, (bytes, bytearray)) or not isinstance(
+        values, (list, tuple)
+    ):
+        raise TypeError("na_values must be a comma-separated string or list")
+    else:
+        items = list(values)
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise TypeError("na_values must contain only strings")
+        text = item.strip()
+        if not text:
+            raise ValueError("na_values must not contain empty values")
+        if len(text) > MAX_NA_VALUE_CHARS:
+            raise ValueError(
+                f"each na_values entry must be at most {MAX_NA_VALUE_CHARS} characters"
+            )
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            raise ValueError("na_values entries must not contain control characters")
+        if text not in out:
+            out.append(text)
+    if not out:
+        raise ValueError("na_values must not be empty")
+    if len(out) > MAX_NA_VALUES:
+        raise ValueError(f"na_values accepts at most {MAX_NA_VALUES} entries")
+    return tuple(out)
+
 
 def _available(module: str) -> bool:
     return importlib.util.find_spec(module) is not None
@@ -215,7 +257,16 @@ def duplicate_header_positions(source, name=None, sheet=None, *, archive_limits=
     return {label: seen for label, seen in positions.items() if len(seen) > 1}
 
 
-def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits=None):
+def read_dataset(
+    source,
+    name=None,
+    max_rows=None,
+    sheet=None,
+    *,
+    archive_limits=None,
+    na_values=None,
+    keep_default_na=True,
+):
     """Read a dataset from a path or an in-memory buffer, dispatching on suffix.
 
     A suffix that names no supported format is an error: there is deliberately
@@ -226,12 +277,20 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
     Optional formats raise ImportError naming the extra that provides them.
     ``sheet`` selects an Excel worksheet by name (default: the first).
 
+    ``na_values`` declares extra missing-value sentinels for CSV/TSV input
+    (for example ``"-"`` or ``"?"``) and ``keep_default_na=False`` disables
+    pandas' built-in NA tokens.  Omitting both leaves parsing unchanged; using
+    either on another format raises ``ValueError`` instead of being ignored.
+
     When ``max_rows`` is set, text formats are read with ``nrows`` and the
     resulting frame is checked again.  Exceeding a limit raises
     :class:`DatasetLimitError`; malformed/unsafe archives raise
     :class:`ArchiveFormatError`.
     """
     limits = archive_limits or DEFAULT_LIMITS
+    na_values = parse_na_values(na_values)
+    if not isinstance(keep_default_na, bool):
+        raise TypeError("keep_default_na must be true or false")
     ext = _suffix(source, name)
     requested_inner = _inner_suffix(ext)
     chosen = requested_inner if requested_inner in _FORMATS else ext
@@ -271,6 +330,11 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
             )
         if sheet is not None and leaf_ext != ".xlsx":
             raise SheetSelectionError("--sheet only applies to .xlsx input")
+        na_requested = na_values is not None or not keep_default_na
+        if na_requested and leaf_ext not in {".csv", ".tsv"}:
+            raise ValueError(
+                f"NA declaration only applies to CSV and TSV input, not {leaf_ext}"
+            )
 
         def tagged(frame):
             # The archive layer reports renamed containers; keep the note with
@@ -282,6 +346,10 @@ def read_dataset(source, name=None, max_rows=None, sheet=None, *, archive_limits
         read_kwargs = (
             {"sheet": sheet} if leaf_ext == ".xlsx" and sheet is not None else {}
         )
+        if leaf_ext in {".csv", ".tsv"} and na_requested:
+            read_kwargs["keep_default_na"] = keep_default_na
+            if na_values is not None:
+                read_kwargs["na_values"] = list(na_values)
         if leaf_ext in {".csv", ".tsv"}:
             read_header_line(
                 view.file,

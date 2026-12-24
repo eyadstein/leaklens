@@ -22,8 +22,13 @@ from .sqlscan import SUPPORTED_DIALECTS, SqlSettings
 from .suppression import SuppressionError, SuppressionRule, parse_rules
 
 CONFIG_NAME = ".leaklens.toml"
+# Kept local so core config validation never imports the reader engine.
+_MAX_NA_VALUES = 100
+_MAX_NA_VALUE_CHARS = 100
 _TOP_LEVEL = {
     "target",
+    "na_values",
+    "keep_default_na",
     "test",
     "time",
     "group",
@@ -106,6 +111,8 @@ class Config:
 
     path: Path | None = None
     target: str | None = None
+    na_values: tuple[str, ...] | None = None
+    keep_default_na: bool | None = None
     test: Path | None = None
     time: str | None = None
     group: str | None = None
@@ -398,6 +405,40 @@ def _parse_scale(data: Any, path: Path, base: Path) -> dict[str, Any]:
     return values
 
 
+def _parse_na_values(data: Any, path: Path) -> tuple[str, ...]:
+    if isinstance(data, str):
+        items = data.split(",")
+    elif isinstance(data, list):
+        items = data
+    else:
+        raise ConfigError(
+            f"{path}: na_values must be a comma-separated string or array"
+        )
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            raise ConfigError(f"{path}: na_values entries must be strings")
+        text = item.strip()
+        if not text:
+            raise ConfigError(f"{path}: na_values must not contain empty values")
+        if len(text) > _MAX_NA_VALUE_CHARS:
+            raise ConfigError(
+                f"{path}: each na_values entry must be at most "
+                f"{_MAX_NA_VALUE_CHARS} characters"
+            )
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            raise ConfigError(
+                f"{path}: na_values entries must not contain control characters"
+            )
+        if text not in out:
+            out.append(text)
+    if not out:
+        raise ConfigError(f"{path}: na_values must not be empty")
+    if len(out) > _MAX_NA_VALUES:
+        raise ConfigError(f"{path}: na_values accepts at most {_MAX_NA_VALUES} entries")
+    return tuple(out)
+
+
 def _parse(data: Any, path: Path) -> Config:
     if not isinstance(data, dict):
         raise ConfigError(f"{path}: configuration must be a table")
@@ -412,6 +453,10 @@ def _parse(data: Any, path: Path) -> Config:
     for key in ("target", "time", "group"):
         if key in data:
             values[key] = _string(data, key, path)
+    if "na_values" in data:
+        values["na_values"] = _parse_na_values(data["na_values"], path)
+    if "keep_default_na" in data:
+        values["keep_default_na"] = _boolean(data, "keep_default_na", path)
     if "threshold" in data:
         values["threshold"] = _number(data, "threshold", path, low=0.0, high=1.0)
     if "test" in data:

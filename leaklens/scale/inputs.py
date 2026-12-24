@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..readers import parse_na_values
 from .budget import (
     CancelToken,
     Deadline,
@@ -127,6 +128,18 @@ def _require_streamable(path: Path) -> str:
     return ".csv"
 
 
+def _na_options(
+    na_values: object, keep_default_na: object
+) -> tuple[tuple[str, ...] | None, bool]:
+    try:
+        normalized = parse_na_values(na_values)
+    except (TypeError, ValueError) as exc:
+        raise ScaleError("input", str(exc)) from None
+    if not isinstance(keep_default_na, bool):
+        raise ScaleError("input", "keep_default_na must be true or false")
+    return normalized, keep_default_na
+
+
 def _read_chunks(
     path: Path,
     ext: str,
@@ -134,8 +147,20 @@ def _read_chunks(
     delimiter: str,
     *,
     columns: list[str] | None = None,
+    na_values: tuple[str, ...] | None = None,
+    keep_default_na: bool = True,
 ) -> Iterator[pd.DataFrame]:
     """Yield parsed chunks without dtype casting."""
+    na_kwargs: dict[str, object] = {}
+    if na_values is not None or not keep_default_na:
+        if ext not in {".csv", ".tsv"}:
+            raise ScaleError(
+                "format",
+                f"NA declaration only applies to CSV and TSV input, not {ext}",
+            )
+        na_kwargs["keep_default_na"] = keep_default_na
+        if na_values is not None:
+            na_kwargs["na_values"] = list(na_values)
     try:
         if ext in {".csv", ".txt"}:
             yield from pd.read_csv(
@@ -144,6 +169,7 @@ def _read_chunks(
                 sep=delimiter,
                 on_bad_lines="error",
                 low_memory=False,
+                **na_kwargs,
             )
         elif ext == ".tsv":
             yield from pd.read_csv(
@@ -152,6 +178,7 @@ def _read_chunks(
                 sep="\t",
                 on_bad_lines="error",
                 low_memory=False,
+                **na_kwargs,
             )
         elif ext in {".jsonl", ".ndjson"}:
             yield from pd.read_json(path, lines=True, chunksize=chunk_rows)
@@ -428,6 +455,8 @@ def probe(
     *,
     target: str | None = None,
     record_bytes: int = 0,
+    na_values: object = None,
+    keep_default_na: bool = True,
 ) -> Schema:
     """One bounded pass resolving dtypes and counting rows.
 
@@ -436,6 +465,7 @@ def probe(
     any detector runs.  When ``target`` is given it also counts the non-null
     target rows, which the sampling detector needs before the ingest pass.
     """
+    na_values, keep_default_na = _na_options(na_values, keep_default_na)
     path = Path(path)
     ext = _require_streamable(path)
     size = path.stat().st_size
@@ -451,7 +481,14 @@ def probe(
     target_rows = 0
     dtypes: list[list[str]] = []
     columns: list[str] = []
-    for chunk in _read_chunks(path, ext, min(budget.chunk_rows, 200_000), ","):
+    for chunk in _read_chunks(
+        path,
+        ext,
+        min(budget.chunk_rows, 200_000),
+        ",",
+        na_values=na_values,
+        keep_default_na=keep_default_na,
+    ):
         if token is not None:
             token.check()
         if deadline is not None:
@@ -497,8 +534,12 @@ def iter_chunks(
     token: CancelToken | None = None,
     deadline: Deadline | None = None,
     progress: ProgressFn | None = None,
+    *,
+    na_values: object = None,
+    keep_default_na: bool = True,
 ) -> Iterator[pd.DataFrame]:
     """Yield chunks cast to ``schema`` and charge them against the budgets."""
+    na_values, keep_default_na = _na_options(na_values, keep_default_na)
     path = Path(path)
     ext = _require_streamable(path)
     rows = 0
@@ -515,7 +556,14 @@ def iter_chunks(
         chunk_rows = min(
             chunk_rows, max(1, budget.memory_bytes // schema.max_record_bytes)
         )
-    for chunk in _read_chunks(path, ext, chunk_rows, schema.delimiter):
+    for chunk in _read_chunks(
+        path,
+        ext,
+        chunk_rows,
+        schema.delimiter,
+        na_values=na_values,
+        keep_default_na=keep_default_na,
+    ):
         if token is not None:
             token.check()
         if deadline is not None:

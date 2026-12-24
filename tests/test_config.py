@@ -1,5 +1,6 @@
 """Strict .leaklens.toml parsing, path policy, precedence and init safety."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -78,6 +79,11 @@ def test_config_is_discovered_in_the_working_directory(tmp_path, monkeypatch):
         ("[missingness]\nmin_correlation = 2\n", "must be between"),
         ("[missingness]\nwat = 1\n", "unsupported missingness keys: wat"),
         ("[missingness]\nenabled = 1\n", "enabled must be true or false"),
+        ("na_values = 5\n", "comma-separated string or array"),
+        ('na_values = ""\n', "empty values"),
+        ("na_values = []\n", "must not be empty"),
+        ("na_values = [1]\n", "entries must be strings"),
+        ('keep_default_na = "yes"\n', "keep_default_na must be true or false"),
         (
             "[[suppressions]]\nfingerprint = 'abc'\nreason = 'x'\n",
             "64 lowercase hexadecimal",
@@ -88,6 +94,59 @@ def test_invalid_configuration_fails_closed(tmp_path, text, message):
     _project(tmp_path)
     with pytest.raises(ConfigError, match=message):
         load_config(_write(tmp_path, text))
+
+
+def test_na_declaration_config_is_parsed_and_bounded(tmp_path):
+    _project(tmp_path)
+    config = load_config(
+        _write(
+            tmp_path,
+            'na_values = [" - ", "?", "-"]\nkeep_default_na = false\n',
+        )
+    )
+    assert config.na_values == ("-", "?")
+    assert config.keep_default_na is False
+    text_config = load_config(_write(tmp_path, 'na_values = " - , ? , -"\n'))
+    assert text_config.na_values == ("-", "?")
+    assert text_config.keep_default_na is None
+
+    with pytest.raises(ConfigError, match="at most 100 characters"):
+        load_config(_write(tmp_path, f'na_values = "{"x" * 101}"\n'))
+    entries = ", ".join(f'"v{index}"' for index in range(101))
+    with pytest.raises(ConfigError, match="at most 100 entries"):
+        load_config(_write(tmp_path, f"na_values = [{entries}]\n"))
+    with pytest.raises(ConfigError, match="control characters"):
+        load_config(_write(tmp_path, 'na_values = "a\\u0001"\n'))
+
+
+def test_cli_na_flags_override_config(tmp_path, monkeypatch, capsys):
+    _project(tmp_path)
+    (tmp_path / "data.csv").write_text(
+        "value,other,y\n-,1,0\nNA,2,1\nNULL,3,0\n,4,1\n", encoding="utf-8"
+    )
+    _write(
+        tmp_path,
+        'target = "y"\nna_values = ["-"]\nkeep_default_na = false\n',
+    )
+    monkeypatch.chdir(tmp_path)
+    assert main(["data.csv", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["audit"]["null_rate"]["value"] == 0.25
+
+    assert main(["data.csv", "--keep-default-na", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["audit"]["null_rate"]["value"] == 1.0
+
+    assert main(["data.csv", "--na-values=?", "--no-default-na", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert "value" not in payload["audit"]["null_rate"]
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["data.csv", "--keep-default-na", "--no-default-na"])
+    assert excinfo.value.code == 2
+
+    assert main(["data.csv", "--na-values=", "--json"]) == 2
+    assert "na_values" in capsys.readouterr().err
 
 
 def test_graph_config_is_opt_in_and_project_relative(tmp_path):

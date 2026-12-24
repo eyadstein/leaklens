@@ -29,6 +29,7 @@ from leaklens.leakage import (
     temporal_overlap,
 )
 from leaklens.missingness import audit_missingness
+from leaklens.readers import read_dataset
 from leaklens.scale import ScaleError, audit_large, describe_large
 from leaklens.scale.budget import ResourceBudget
 from leaklens.upload_guard import GuardLimits, describe_dataset
@@ -185,6 +186,44 @@ def test_train_and_test_audit_matches_in_memory(tmp_path, rich_train):
     assert result.summary["rows"] == len(train)
     assert result.summary["files"] == 2
     assert result.skipped == {}
+
+
+def _sentinel_split(rows, seed, missing_rate, prefix):
+    rng = np.random.default_rng(seed)
+    target = rng.integers(0, 2, rows)
+    x = np.round(rng.normal(size=rows), 3).astype(object)
+    x[rng.random(rows) < missing_rate] = "-"
+    return pd.DataFrame(
+        {
+            "uid": [f"{prefix}{index}" for index in range(rows)],
+            "x": x,
+            "noise": rng.normal(size=rows),
+            "target": target,
+        }
+    )
+
+
+def test_declared_na_values_apply_to_train_and_test_passes(tmp_path):
+    train_path = _write(_sentinel_split(500, 21, 0.10, "tr"), tmp_path / "train.csv")
+    test_path = _write(_sentinel_split(300, 22, 0.60, "te"), tmp_path / "test.csv")
+    expected_train = read_dataset(train_path, na_values="-")
+    expected_test = read_dataset(test_path, na_values="-")
+    assert expected_train["x"].isna().sum() > 0
+    assert expected_test["x"].isna().sum() > 0
+
+    result = audit_large(
+        train_path,
+        "target",
+        _budget(),
+        test_path=test_path,
+        na_values="-",
+    )
+    _assert_parity(result, expected_train, expected_test)
+    assert "missingness_split_shift" in {item.kind for item in result.findings}
+
+    with pytest.raises(ScaleError) as exc:
+        audit_large(train_path, "target", _budget(), na_values="")
+    assert exc.value.kind == "input"
 
 
 def test_single_file_audit_matches_in_memory(tmp_path, rich_train):

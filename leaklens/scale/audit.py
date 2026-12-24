@@ -77,6 +77,7 @@ from ..missingness import (
     MissingnessStats,
     report_from_stats,
 )
+from ..readers import parse_na_values
 from ..upload_guard import _MAX_COLUMN_NAME_CHARS, _PREVIEW_ROWS, _safe_cell
 from .budget import (
     MIB,
@@ -375,6 +376,8 @@ def _train_pass(
     token: CancelToken,
     deadline: Deadline,
     progress: ProgressFn,
+    na_values: tuple[str, ...] | None = None,
+    keep_default_na: bool = True,
 ) -> _TrainResult:
     columns = schema.columns
     target = plan.target
@@ -395,7 +398,16 @@ def _train_pass(
     parts: list[pd.DataFrame] = []
     rows = 0
     target_seen = 0
-    for chunk in iter_chunks(path, schema, budget, token, deadline, progress):
+    for chunk in iter_chunks(
+        path,
+        schema,
+        budget,
+        token,
+        deadline,
+        progress,
+        na_values=na_values,
+        keep_default_na=keep_default_na,
+    ):
         token.check()
         deadline.check()
         rows += len(chunk)
@@ -491,6 +503,8 @@ def _test_pass(
     deadline: Deadline,
     progress: ProgressFn,
     stats: MissingnessStats,
+    na_values: tuple[str, ...] | None = None,
+    keep_default_na: bool = True,
 ) -> _TestResult:
     shared_file = sink.add("test_shared")
     feature_file = sink.add("test_features")
@@ -500,7 +514,16 @@ def _test_pass(
     time_track = _TimeTrack()
     rows = 0
     hits = 0
-    for chunk in iter_chunks(path, schema, budget, token, deadline, progress):
+    for chunk in iter_chunks(
+        path,
+        schema,
+        budget,
+        token,
+        deadline,
+        progress,
+        na_values=na_values,
+        keep_default_na=keep_default_na,
+    ):
         token.check()
         deadline.check()
         rows += len(chunk)
@@ -709,6 +732,8 @@ def audit_large(
     token: CancelToken | None = None,
     progress: ProgressFn | None = None,
     settings: MissingnessSettings | None = None,
+    na_values: object = None,
+    keep_default_na: bool = True,
 ) -> ScaleAudit:
     """Audit one dataset (and optional test split) without loading it.
 
@@ -716,6 +741,12 @@ def audit_large(
     exceeded, when the stream cannot be parsed, or when the caller cancels.
     A failed audit never returns a partial result.
     """
+    try:
+        na_values = parse_na_values(na_values)
+    except (TypeError, ValueError) as exc:
+        raise ScaleError("input", str(exc)) from None
+    if not isinstance(keep_default_na, bool):
+        raise ScaleError("input", "keep_default_na must be true or false")
     started = time.monotonic()
     stages = _Stages()
     budget = budget or ResourceBudget()
@@ -746,6 +777,8 @@ def audit_large(
         deadline,
         target=target,
         record_bytes=train_limits.record_bytes,
+        na_values=na_values,
+        keep_default_na=keep_default_na,
     )
     if target not in train_schema.columns:
         raise ScaleError("input", f"target column {target!r} not found in {train.name}")
@@ -758,6 +791,8 @@ def audit_large(
             token,
             deadline,
             record_bytes=test_limits.record_bytes,
+            na_values=na_values,
+            keep_default_na=keep_default_na,
         )
         if test is not None
         else None
@@ -844,6 +879,8 @@ def audit_large(
             token=token,
             deadline=deadline,
             progress=report,
+            na_values=na_values,
+            keep_default_na=keep_default_na,
         )
         sink.close()
         stages.mark("ingest")
@@ -958,6 +995,8 @@ def audit_large(
                 deadline=deadline,
                 progress=report,
                 stats=train_result.stats,
+                na_values=na_values,
+                keep_default_na=keep_default_na,
             )
             sink.close()
         stages.mark("test")

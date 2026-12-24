@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **CSV/TSV missing-value sentinels can be declared (`--na-values`, `na_values`).**
+  `read_dataset`, the CLI, `.leaklens.toml` and the streaming engine now accept
+  extra NA sentinels such as `-` or `?` and an explicit `keep_default_na` choice
+  (`--keep-default-na`/`--no-default-na`). Entries are trimmed, deduplicated and
+  bounded; empty values and control characters fail closed. Declarations apply
+  only to CSV/TSV input, including gzip/ZIP leaves, and are refused for other
+  formats instead of being ignored. Without a declaration parsing is unchanged;
+  pandas' default NA tokens stay active unless disabled, no data is imputed and
+  no split is modified. Both the in-memory and bounded-memory engines receive
+  the same options, so scored missingness findings and streaming results match.
+  Covered by `tests/test_missingness.py`, `tests/test_config.py`,
+  `tests/test_readers_dispatch.py`, `tests/test_scale_inputs.py` and
+  `tests/test_scale_audit.py`.
 - **Offline dbt project lineage and leakage auditing (`leaklens dbt PROJECT`).**
   Reads `dbt_project.yml`, configured model directories, `.sql` models and YAML
   `sources:` without installing or running dbt, executing Jinja, importing

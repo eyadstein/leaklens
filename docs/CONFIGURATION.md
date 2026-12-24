@@ -18,8 +18,10 @@ Top-level keys mirror CLI flags (dashes become underscores):
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `target` | string | — | label column (`--target`) |
-| `test` | string path | — | held-out split (`--test`), resolved relative to the config file |
+| `target` | string | - | label column (`--target`) |
+| `na_values` | string or array | - | extra CSV/TSV missing-value sentinels (`--na-values`) |
+| `keep_default_na` | boolean | `true` | keep pandas' built-in NA tokens (`--keep-default-na` / `--no-default-na`) |
+| `test` | string path | - | held-out split (`--test`), resolved relative to the config file |
 | `time` | string | — | timestamp column (`--time`) |
 | `group` | string | — | entity column (`--group`) |
 | `threshold` | number 0–1 | `0.95` | single-feature leakage threshold (`--threshold`) |
@@ -34,6 +36,8 @@ Top-level keys mirror CLI flags (dashes become underscores):
 
 ```toml
 target = "label"
+na_values = ["-", "?"]
+keep_default_na = true
 test = "data/test.csv"
 scan = ["src", "notebooks"]
 threshold = 0.95
@@ -42,6 +46,8 @@ html = "reports/leaklens.html"
 ```
 
 Input paths (`test`, `scan`) are resolved relative to the configuration file, so running from another working directory does not change them. Output paths (`sarif`, `html`, `badge`, `[baseline].path`) must be relative and must stay inside the configuration directory; a missing parent directory or an escaping path is an error. This keeps a scan from overwriting arbitrary files.
+
+`na_values` / `keep_default_na` control CSV/TSV parsing through the same pandas options as `--na-values` and `--keep-default-na` / `--no-default-na`. `na_values` accepts a comma-separated string or an array; entries are trimmed, deduplicated, bounded to 100 values of at most 100 characters, and empty values or control characters are rejected. With `keep_default_na = true` (the default) pandas' usual tokens such as `NA`, `NULL` and empty fields stay missing alongside the declared values; set it to `false` (or pass `--no-default-na`) to treat only the declared values as missing. Declarations apply only to CSV/TSV input (including compressed leaves) and are refused for other formats with exit 2; the in-memory and streaming engines receive the same options. See [MISSINGNESS.md](MISSINGNESS.md) for the detector behavior.
 
 ## `[baseline]`
 

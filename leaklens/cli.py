@@ -33,6 +33,7 @@ from .paths import PathOutsideRoot
 from .readers import (
     SheetSelectionError,
     duplicate_header_positions,
+    parse_na_values,
     read_dataset,
 )
 from .report_schema import REPORT_SCHEMA_URL, report_schema
@@ -124,8 +125,10 @@ def _narrate(plan, args):
         return plan.with_narration("ai_unavailable")
 
 
-def _read_dataset(path, sheet=None):
-    return read_dataset(path, sheet=sheet)
+def _read_dataset(path, sheet=None, *, na_values=None, keep_default_na=True):
+    return read_dataset(
+        path, sheet=sheet, na_values=na_values, keep_default_na=keep_default_na
+    )
 
 
 def _duplicate_header_guard(path, selected, *, allow, sheet=None):
@@ -205,6 +208,8 @@ STARTER_CONFIG = """# LeakLens settings for this project.
 # passed. Explicit CLI flags win over this file. Uncomment only what you need.
 
 # target = "label"          # --target: label column of the training data
+# na_values = ["-", "?"]    # --na-values: extra CSV/TSV missing-value sentinels
+# keep_default_na = true    # --keep-default-na/--no-default-na: keep pandas' default NA tokens
 # test = "test.csv"         # --test: held-out split to compare against
 # time = "date"             # --time: timestamp column for the temporal check
 # group = "patient_id"      # --group: entity column for group leakage
@@ -1175,6 +1180,35 @@ def main(argv=None) -> int:
             "refusing an ambiguous --target/--time/--group"
         ),
     )
+    p.add_argument(
+        "--na-values",
+        action="append",
+        metavar="VALUE",
+        default=None,
+        help=(
+            "CSV/TSV missing-value sentinel(s), comma-separated or repeatable "
+            "(for example --na-values=-,?); keeps pandas' default NA tokens "
+            "unless --no-default-na is given"
+        ),
+    )
+    na_group = p.add_mutually_exclusive_group()
+    na_group.add_argument(
+        "--keep-default-na",
+        dest="keep_default_na",
+        action="store_true",
+        default=None,
+        help=(
+            "keep pandas' default missing-value tokens such as NA, NULL and "
+            "empty fields (default)"
+        ),
+    )
+    na_group.add_argument(
+        "--no-default-na",
+        dest="keep_default_na",
+        action="store_false",
+        default=None,
+        help="treat only --na-values/na_values as missing; default NA tokens stay text",
+    )
     p.add_argument("--test")
     p.add_argument("--time")
     p.add_argument(
@@ -1478,6 +1512,13 @@ def main(argv=None) -> int:
         )
 
     target = a.target if a.target is not None else cfg.target
+    try:
+        cli_na_values = parse_na_values(a.na_values)
+    except (TypeError, ValueError) as exc:
+        print(f"leaklens: --na-values: {exc}", file=sys.stderr)
+        return 2
+    na_values = cli_na_values if a.na_values is not None else cfg.na_values
+    keep_default_na = choose(a.keep_default_na, cfg.keep_default_na, True)
     test_path = (
         a.test
         if a.test is not None
@@ -1698,6 +1739,8 @@ def main(argv=None) -> int:
                 token=token,
                 progress=report_progress,
                 settings=cfg.missingness,
+                na_values=na_values,
+                keep_default_na=keep_default_na,
             )
         except ScaleError as exc:
             print(f"leaklens: {exc.message}", file=sys.stderr)
@@ -1723,7 +1766,12 @@ def main(argv=None) -> int:
             rep["skipped"] = large.skipped
     elif a.train:
         try:
-            tr = _read_dataset(a.train, a.sheet)
+            tr = _read_dataset(
+                a.train,
+                a.sheet,
+                na_values=na_values,
+                keep_default_na=keep_default_na,
+            )
         except ImportError as e:
             p.error(str(e))
         except SheetSelectionError as exc:
@@ -1771,7 +1819,9 @@ def main(argv=None) -> int:
         fs += scan(tr, target, threshold, exclude=(time_col,) if time_col else ())
         if test_path:
             try:
-                te = _read_dataset(test_path)
+                te = _read_dataset(
+                    test_path, na_values=na_values, keep_default_na=keep_default_na
+                )
             except ImportError as e:
                 p.error(str(e))
             except SheetSelectionError as exc:

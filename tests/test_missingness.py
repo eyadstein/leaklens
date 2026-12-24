@@ -1,13 +1,17 @@
 """Split-aware missingness: signals, safeguards, determinism, privacy."""
 
+import json
+
 import numpy as np
 import pandas as pd
 
+from leaklens.cli import main
 from leaklens.missingness import (
     DEFAULT_SETTINGS,
     MissingnessSettings,
     audit_missingness,
 )
+from leaklens.readers import read_dataset
 
 
 def _binary_target_frame(n=800, seed=1, high=0.70, low=0.03):
@@ -200,3 +204,70 @@ def test_severity_never_exceeds_medium():
     reports = [audit_missingness(frame, "y"), audit_missingness(train, "y", test=test)]
     severities = {f.severity for report in reports for f in report.findings}
     assert severities <= {"low", "medium"}
+
+
+def _sentinel_csv(tmp_path, name="sentinel.csv", seed=7):
+    rng = np.random.default_rng(seed)
+    n = 800
+    y = rng.integers(0, 2, n)
+    missing = rng.random(n) < np.where(y == 1, 0.70, 0.03)
+    x = np.round(rng.normal(size=n), 3).astype(object)
+    x[missing] = "-"
+    frame = pd.DataFrame({"x": x, "noise": np.round(rng.normal(size=n), 3), "y": y})
+    path = tmp_path / name
+    frame.to_csv(path, index=False)
+    return path, int(missing.sum())
+
+
+def test_declared_sentinel_is_missing_for_the_scored_detector(tmp_path):
+    path, expected = _sentinel_csv(tmp_path)
+    raw = read_dataset(path)
+    assert raw["x"].isna().sum() == 0
+    assert "missingness_target_signal" not in _kinds(audit_missingness(raw, "y"))
+
+    declared = read_dataset(path, na_values=["-"])
+    assert declared["x"].isna().sum() == expected
+    assert "missingness_target_signal" in _kinds(audit_missingness(declared, "y"))
+
+
+def test_cli_na_values_matches_streaming_engine(tmp_path, capsys):
+    path, _ = _sentinel_csv(tmp_path)
+    assert main([str(path), "--target", "y", "--na-values=-", "--json"]) == 0
+    memory = json.loads(capsys.readouterr().out)
+    assert (
+        main(
+            [
+                str(path),
+                "--target",
+                "y",
+                "--na-values=-",
+                "--stream",
+                "always",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    streamed = json.loads(capsys.readouterr().out)
+    assert streamed["engine"] == "leaklens.scale"
+    memory_findings = memory["findings"]
+    streamed_findings = streamed["findings"]
+    assert any(item["kind"] == "missingness_target_signal" for item in memory_findings)
+    assert sorted(
+        (item["severity"], item["kind"], item["column"], item["detail"])
+        for item in memory_findings
+    ) == sorted(
+        (item["severity"], item["kind"], item["column"], item["detail"])
+        for item in streamed_findings
+    )
+
+
+def test_default_na_tokens_are_kept_unless_disabled(tmp_path):
+    path = tmp_path / "tokens.csv"
+    path.write_text("value,other\n-,1\nNA,2\nNULL,3\n,4\n", encoding="utf-8")
+    default = read_dataset(path, na_values="-")
+    assert default["value"].isna().sum() == 4
+    strict = read_dataset(path, na_values="-", keep_default_na=False)
+    assert strict["value"].isna().sum() == 1
+    assert strict["value"].tolist()[1] == "NA"
+    assert strict["value"].tolist()[3] == ""

@@ -9,7 +9,11 @@ import pandas as pd
 import pytest
 
 from leaklens.archive import ArchiveFormatError, ArchiveLimits, DatasetLimitError
-from leaklens.readers import UnsupportedFormatError, read_dataset
+from leaklens.readers import (
+    UnsupportedFormatError,
+    parse_na_values,
+    read_dataset,
+)
 
 
 def _zip(entries):
@@ -125,3 +129,71 @@ def test_supported_archives_keep_member_and_budget_checks():
         )
     with pytest.raises(ArchiveFormatError):
         read_dataset(io.BytesIO(gzip.compress(csv)[:-4]), "data.csv.gz")
+
+
+def _write_csv(tmp_path, name="data.csv"):
+    path = tmp_path / name
+    path.write_text("value,other\n-,1\n?,2\n3,3\n", encoding="utf-8")
+    return path
+
+
+def test_parse_na_values_normalises_and_validates():
+    assert parse_na_values(None) is None
+    assert parse_na_values(" -, ? , -") == ("-", "?")
+    assert parse_na_values([" - ", "?", "-"]) == ("-", "?")
+    for values, message in [
+        ("", "empty"),
+        ("-,", "empty"),
+        ([], "empty"),
+        ([""], "empty"),
+        (["a\nb"], "control characters"),
+        (["x" * 101], "at most 100 characters"),
+        ([f"v{index}" for index in range(101)], "at most 100 entries"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            parse_na_values(values)
+    for values, message in [
+        ([1], "strings"),
+        (b"-", "comma-separated string or list"),
+    ]:
+        with pytest.raises(TypeError, match=message):
+            parse_na_values(values)
+
+
+def test_na_declaration_applies_to_csv_tsv_and_compressed_csv(tmp_path):
+    csv_path = _write_csv(tmp_path)
+    default = read_dataset(csv_path)
+    assert default.equals(read_dataset(csv_path, na_values=None, keep_default_na=True))
+    assert default["value"].isna().sum() == 0
+
+    parsed = read_dataset(csv_path, na_values=["-", "?"])
+    assert parsed["value"].isna().sum() == 2
+
+    tsv_path = tmp_path / "data.tsv"
+    tsv_path.write_text("value\tother\n?\t1\n", encoding="utf-8")
+    assert read_dataset(tsv_path, na_values="?").isna().sum().sum() == 1
+
+    gz_path = tmp_path / "data.csv.gz"
+    gz_path.write_bytes(gzip.compress(csv_path.read_bytes()))
+    gz_default = read_dataset(gz_path)
+    gz_parsed = read_dataset(gz_path, na_values="-")
+    pd.testing.assert_frame_equal(gz_default, default)
+    pd.testing.assert_frame_equal(gz_parsed, read_dataset(csv_path, na_values="-"))
+
+
+def test_na_declaration_is_refused_for_other_formats(tmp_path):
+    json_path = tmp_path / "data.json"
+    json_path.write_text('[{"value": "-"}, {"value": "NA"}]', encoding="utf-8")
+    assert read_dataset(json_path)["value"].tolist() == ["-", "NA"]
+    with pytest.raises(ValueError, match="CSV and TSV"):
+        read_dataset(json_path, na_values="-")
+    with pytest.raises(ValueError, match="CSV and TSV"):
+        read_dataset(json_path, keep_default_na=False)
+
+
+def test_read_dataset_validates_na_options(tmp_path):
+    path = _write_csv(tmp_path)
+    with pytest.raises(TypeError, match="keep_default_na must be true or false"):
+        read_dataset(path, keep_default_na="yes")
+    with pytest.raises(ValueError, match="at most 100 entries"):
+        read_dataset(path, na_values=[f"v{index}" for index in range(101)])
