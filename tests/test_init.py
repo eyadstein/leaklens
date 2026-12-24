@@ -105,7 +105,8 @@ def test_starter_config_is_valid_toml(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name", ["README.md", "docs/README.ar.md", "docs/README.ja.md"]
+    "name",
+    ["README.md", "docs/README.ar.md", "docs/README.ja.md", "docs/README.ru.md"],
 )
 def test_snippet_matches_readme(name):
     readme = Path(__file__).resolve().parents[1] / name
