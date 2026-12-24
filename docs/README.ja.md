@@ -4,7 +4,7 @@
 
 # LeakLens
 
-[English](../README.md) | [العربية](README.ar.md)
+[English](../README.md) | [Русский](README.ru.md) | [العربية](README.ar.md)
 
 [![CI](https://github.com/eyadstein/leaklens/actions/workflows/ci.yml/badge.svg)](https://github.com/eyadstein/leaklens/actions/workflows/ci.yml)
 [![Leakage trust](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/eyadstein/leaklens/main/badge.json)](#検出結果とエビデンス)

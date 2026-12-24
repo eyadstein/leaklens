@@ -4,7 +4,7 @@
 
 # LeakLens — Python ML data leakage detection and auditing
 
-[العربية](docs/README.ar.md) | [日本語](docs/README.ja.md)
+<p align="right" dir="ltr"><a href="docs/README.ru.md">Русский</a> | <a href="docs/README.ja.md">日本語</a> | <a href="docs/README.ar.md">العربية</a></p>
 
 [![CI](https://github.com/eyadstein/leaklens/actions/workflows/ci.yml/badge.svg)](https://github.com/eyadstein/leaklens/actions/workflows/ci.yml)
 [![Leakage trust](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/eyadstein/leaklens/main/badge.json)](#findings-and-evidence)
