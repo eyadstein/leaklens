@@ -485,6 +485,14 @@ def splits(argv) -> int:
         "--samples", type=int, default=5, help="number of example groups to print"
     )
     p.add_argument("--json", action="store_true")
+    from .image_splits import MAX_DIGEST_BYTES, audit_splits
+
+    p.add_argument(
+        "--max-digest-mb",
+        type=int,
+        default=MAX_DIGEST_BYTES // (1024 * 1024),
+        help="maximum aggregate image bytes to digest in MiB (default 1024)",
+    )
     p.add_argument(
         "--fail-under",
         type=float,
@@ -495,13 +503,17 @@ def splits(argv) -> int:
 
     if a.samples < 0:
         p.error("--samples must be non-negative")
+    if a.max_digest_mb < 1:
+        p.error("--max-digest-mb must be positive")
     if a.fail_under is not None and not 0 <= a.fail_under <= 100:
         p.error("--fail-under must be between 0 and 100")
 
-    from .image_splits import audit_splits
-
     try:
-        audit = audit_splits(a.dataset, a.format)
+        audit = audit_splits(
+            a.dataset,
+            a.format,
+            max_digest_bytes=a.max_digest_mb * 1024 * 1024,
+        )
     except ImportError as e:
         p.error(str(e))
 

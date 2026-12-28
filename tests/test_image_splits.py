@@ -652,3 +652,40 @@ def test_cli_splits_fail_under_outside_0_to_100_exits_two(tmp_path, capsys, valu
         cli.main(["splits", str(tmp_path), "--fail-under", value])
     assert excinfo.value.code == 2
     assert "--fail-under must be between 0 and 100" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_cli_splits_max_digest_mb_non_positive_exits_two(tmp_path, capsys, value):
+    _coco_pair(tmp_path, overlap=False)
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["splits", str(tmp_path), "--max-digest-mb", value])
+    assert excinfo.value.code == 2
+    assert "--max-digest-mb must be positive" in capsys.readouterr().err
+
+
+def test_cli_splits_max_digest_mb_default_records_budget_and_bytes(tmp_path, capsys):
+    _coco_pair(tmp_path, overlap=False)
+    assert cli.main(["splits", str(tmp_path), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["max_digest_bytes"] == image_splits.MAX_DIGEST_BYTES
+    assert payload["digest_bytes"] == len(b"same") + len(b"other")
+    assert payload["digested_images"] == 2
+    assert payload["findings"] == []
+
+
+def test_cli_splits_max_digest_mb_limits_digesting_without_finding(tmp_path, capsys):
+    # Two 700 KiB files exceed a 1 MiB budget together, but neither is an
+    # identical-path conflict, so the limitation itself creates no finding.
+    _write(tmp_path / "images" / "train" / "a.jpg", b"a" * (700 * 1024))
+    _write(tmp_path / "images" / "val" / "b.jpg", b"b" * (700 * 1024))
+    _coco(tmp_path, "train", ["train/a.jpg"])
+    _coco(tmp_path, "val", ["val/b.jpg"])
+
+    assert cli.main(["splits", str(tmp_path), "--max-digest-mb", "1", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["max_digest_bytes"] == 1024 * 1024
+    assert payload["digest_bytes"] == 700 * 1024
+    assert payload["digested_images"] == 1
+    assert payload["unresolved"]["digest_budget_exhausted"] == 1
+    assert any("digest budget" in text for text in payload["limitations"])
+    assert payload["findings"] == []

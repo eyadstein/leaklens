@@ -197,7 +197,8 @@ The audit distinguishes five outcomes:
 
 `MAX_MANIFEST_BYTES` (64 MiB per JSON/YAML document), `MAX_LIST_BYTES` (8 MiB per text list),
 `MAX_DECLARATIONS` (100,000 records per audit), `MAX_PATH_CHARS` (1,024 per declaration),
-`MAX_IMAGE_BYTES` (64 MiB per file, reused from M-S5) and `MAX_DIGEST_BYTES` (1 GiB aggregate) are
+`MAX_IMAGE_BYTES` (64 MiB per file, reused from M-S5) and `MAX_DIGEST_BYTES` (1 GiB aggregate,
+configurable via `leaklens splits --max-digest-mb`) are
 enforced before work grows. YAML is read with `safe_load`; a Python/object tag or any other parser
 error is a typed limitation and is never executed. Remote (`scheme://`) declarations are reported,
 never fetched. The audit opens only declared paths inside the root and writes nothing to the dataset
