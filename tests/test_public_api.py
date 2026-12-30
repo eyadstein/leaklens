@@ -458,6 +458,32 @@ def test_audit_measures_held_out_overlap_without_estimating_performance(client):
     assert payload["summary"]["test_rows"] == len(held_out)
 
 
+def test_audit_reports_dtype_drift_as_an_unscored_diagnostic(client):
+    train = clean_frame(30)
+    rng = np.random.default_rng(23)
+    test = pd.DataFrame(
+        {
+            "x": [f"v{index}" for index in range(30)],
+            "z": rng.normal(size=30),
+            "y": rng.integers(0, 2, size=30),
+        }
+    )
+    files = {
+        "file": ("train.csv", csv_bytes(train), "text/csv"),
+        "test": ("test.csv", csv_bytes(test), "text/csv"),
+    }
+    response = client.post("/audit", files=files, data={"target": "y"})
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    drift = [item for item in payload["findings"] if item["kind"] == "dtype_drift"]
+    assert len(drift) == 1
+    assert drift[0]["column"] == "x"
+    assert drift[0]["diagnostic"] is True
+    test_dtype = str(pd.read_csv(io.BytesIO(csv_bytes(test)))["x"].dtype)
+    assert "float64" in drift[0]["detail"] and test_dtype in drift[0]["detail"]
+    assert payload["trust_score"] == 100
+
+
 def test_audit_measures_group_and_temporal_overlap(client):
     train = leaky_frame()
     train["account"] = [f"g{index % 6}" for index in range(len(train))]

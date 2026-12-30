@@ -19,6 +19,7 @@ from .config import ConfigError, load_config
 from .drift import audit_drift
 from .fixes import advice
 from .leakage import (
+    dtype_drift,
     feature_overlap,
     group_overlap,
     group_risk,
@@ -1843,6 +1844,7 @@ def main(argv=None) -> int:
                 fs += shared
                 if not shared:
                     fs += near_duplicate_overlap(tr, te, target)
+            fs += dtype_drift(tr, te)
             if time_col:
                 fs += temporal_overlap(tr, te, time_col)
         if group_col:

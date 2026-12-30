@@ -49,6 +49,7 @@ FIXES = {
     "sql_unresolved_column": "Add a declared dialect and, for SELECT * or ambiguous joins, a schema map so lineage can be resolved. Treat this query as unscanned until then.",
     "sql_future_window": "Restrict window frames to ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW (or a trailing window) so features never read future rows.",
     "distribution_shift": "Investigate why the train and test distributions differ (time window, sampling, filter, join). Drift does not prove leakage; fix the cause before trusting held-out metrics.",
+    "dtype_drift": "Parse both splits with the same dtype and NA settings, or cast the exported column after checking its values. A numeric column read as text silently disables numeric leakage checks and changes how models treat it.",
     "parse_error": "Fix the syntax error (or the notebook cell that cannot be parsed) before relying on this scan.",
     "pipeline_split_overlap": "Make the evaluation inputs independent of the training run: split the source data once into disjoint train/eval artifacts, and have the evaluation stage read only the eval artifact. Never point an eval stage at a training stage output or at the same raw input the training stage consumed.",
     "pipeline_unresolved_lineage": "Fix the dependency path or add the stage that produces it, then re-run the pipeline audit. Until the producer is resolved, do not treat this dependency as verified lineage.",

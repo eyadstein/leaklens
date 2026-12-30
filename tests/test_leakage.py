@@ -5,7 +5,14 @@ import pandas as pd
 import pytest
 
 from leaklens.cli import main
-from leaklens.leakage import Finding, scan, score, split_overlap, temporal_overlap
+from leaklens.leakage import (
+    Finding,
+    dtype_drift,
+    scan,
+    score,
+    split_overlap,
+    temporal_overlap,
+)
 
 
 def _df(n=600, seed=0):
@@ -98,6 +105,140 @@ def test_numeric_id_detail_names_the_name_evidence():
 def test_split_overlap():
     d = _df()
     assert split_overlap(d.iloc[:400], d.iloc[300:])
+
+
+def test_dtype_drift_reports_numeric_object_mismatch_as_diagnostic():
+    train = pd.DataFrame({"x": pd.Series([1, 2, 3], dtype="int64"), "y": [0, 1, 0]})
+    test = pd.DataFrame(
+        {"x": pd.Series(["v1", "v2", "v3"], dtype="object"), "y": [0, 1, 0]}
+    )
+    findings = dtype_drift(train, test)
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.kind == "dtype_drift"
+    assert finding.column == "x"
+    assert finding.severity == "low"
+    assert finding.diagnostic is True
+    assert "int64" in finding.detail and "object" in finding.detail
+    assert score(findings) == 100
+    evidence = finding.to_dict()["evidence"][0]
+    assert evidence["source"] == "split"
+    assert evidence["location"] == "x"
+    assert evidence["observed"] == "train=int64, test=object"
+
+
+def test_dtype_drift_identical_dtypes_produce_no_finding():
+    train = pd.DataFrame({"x": [1, 2], "label": ["a", "b"]})
+    test = pd.DataFrame({"x": [3, 4], "label": ["c", "d"]})
+    assert dtype_drift(train, test) == []
+
+
+def test_dtype_drift_accepts_integer_widths_as_equivalent():
+    train = pd.DataFrame({"x": pd.Series([1, 2], dtype="int64")})
+    test = pd.DataFrame({"x": pd.Series([3, 4], dtype="int32")})
+    assert dtype_drift(train, test) == []
+
+
+def test_dtype_drift_ignores_numeric_widening():
+    train = pd.DataFrame({"x": pd.Series([1, 2], dtype="int64")})
+    test = pd.DataFrame({"x": pd.Series([3.0, 4.0], dtype="float64")})
+    assert dtype_drift(train, test) == []
+
+
+def test_dtype_drift_accepts_nullable_numeric_as_equivalent():
+    train = pd.DataFrame({"x": pd.Series([1, 2], dtype="Int64")})
+    test = pd.DataFrame({"x": pd.Series([3, 4], dtype="int64")})
+    assert dtype_drift(train, test) == []
+
+
+def test_dtype_drift_reports_bool_against_numeric():
+    train = pd.DataFrame({"x": [True, False]})
+    test = pd.DataFrame({"x": [0, 1]})
+    findings = dtype_drift(train, test)
+    assert len(findings) == 1
+    assert findings[0].column == "x"
+    assert "bool" in findings[0].detail and "int64" in findings[0].detail
+
+
+def test_dtype_drift_accepts_bool_and_nullable_bool_as_equivalent():
+    train = pd.DataFrame({"x": [True, False]})
+    test = pd.DataFrame({"x": pd.Series([True, False], dtype="boolean")})
+    assert dtype_drift(train, test) == []
+
+
+def test_dtype_drift_only_compares_shared_columns():
+    train = pd.DataFrame({"x": [1, 2], "only_train": ["a", "b"]})
+    test = pd.DataFrame({"x": [3, 4], "only_test": [1.5, 2.5]})
+    assert dtype_drift(train, test) == []
+
+
+def test_dtype_drift_is_deterministic_and_keeps_train_column_order():
+    train = pd.DataFrame({"a": [1, 2], "b": [1, 2]})
+    test = pd.DataFrame({"b": ["x", "y"], "a": ["1", "2"]})
+    first = [finding.to_dict() for finding in dtype_drift(train, test)]
+    second = [finding.to_dict() for finding in dtype_drift(train, test)]
+    assert first == second
+    assert [finding["column"] for finding in first] == ["a", "b"]
+
+
+def test_cli_reports_dtype_drift_without_failing_the_gate(tmp_path, capsys):
+    rng = np.random.default_rng(0)
+    n = 80
+    train = pd.DataFrame({"x": rng.integers(1000, 2000, n), "y": rng.integers(0, 2, n)})
+    test = pd.DataFrame(
+        {"x": [f"v{index}" for index in range(n)], "y": rng.integers(0, 2, n)}
+    )
+    train_path = tmp_path / "train.csv"
+    test_path = tmp_path / "test.csv"
+    train.to_csv(train_path, index=False)
+    test.to_csv(test_path, index=False)
+    assert (
+        main(
+            [
+                str(train_path),
+                "--test",
+                str(test_path),
+                "--target",
+                "y",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    drift = [item for item in payload["findings"] if item["kind"] == "dtype_drift"]
+    assert len(drift) == 1
+    assert drift[0]["column"] == "x"
+    assert drift[0]["diagnostic"] is True
+    test_dtype = str(pd.read_csv(test_path)["x"].dtype)
+    assert "int64" in drift[0]["detail"] and test_dtype in drift[0]["detail"]
+    assert payload["trust_score"] == 100
+
+
+def test_cli_silent_when_train_and_test_dtypes_match(tmp_path, capsys):
+    rng = np.random.default_rng(1)
+    n = 80
+    train = pd.DataFrame({"x": rng.integers(1000, 2000, n), "y": rng.integers(0, 2, n)})
+    test = pd.DataFrame({"x": rng.integers(3000, 4000, n), "y": rng.integers(0, 2, n)})
+    train_path = tmp_path / "train.csv"
+    test_path = tmp_path / "test.csv"
+    train.to_csv(train_path, index=False)
+    test.to_csv(test_path, index=False)
+    assert (
+        main(
+            [
+                str(train_path),
+                "--test",
+                str(test_path),
+                "--target",
+                "y",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert not [item for item in payload["findings"] if item["kind"] == "dtype_drift"]
 
 
 def test_temporal_overlap():

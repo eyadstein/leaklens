@@ -64,6 +64,7 @@ from .intelligence import (
     snapshot_context,
 )
 from .leakage import (
+    dtype_drift,
     feature_overlap,
     group_overlap,
     group_risk,
@@ -677,6 +678,7 @@ def run_audit_job(
                 findings += shared
                 if not shared:
                     findings += near_duplicate_overlap(df, test_df, target)
+            findings += dtype_drift(df, test_df)
             if time_col:
                 findings += temporal_overlap(df, test_df, time_col)
         if group_col:

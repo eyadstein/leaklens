@@ -165,6 +165,29 @@ def test_audit_graph_baseline_is_opt_in_and_additive():
     assert compared["graph_baseline"]["counts"]["new"] == 0
 
 
+def test_audit_reports_dtype_drift_with_a_test_file():
+    rng = np.random.default_rng(0)
+    n = 60
+    train = pd.DataFrame({"x": rng.normal(size=n), "y": rng.integers(0, 2, n)})
+    test = pd.DataFrame(
+        {"x": [f"v{index}" for index in range(n)], "y": rng.integers(0, 2, n)}
+    )
+    test_csv = test.to_csv(index=False).encode()
+    files = {
+        "file": ("train.csv", train.to_csv(index=False).encode(), "text/csv"),
+        "test": ("test.csv", test_csv, "text/csv"),
+    }
+    response = c.post("/audit", files=files, data={"target": "y"})
+    assert response.status_code == 200
+    payload = response.json()
+    drift = [item for item in payload["findings"] if item["kind"] == "dtype_drift"]
+    assert len(drift) == 1
+    assert drift[0]["column"] == "x" and drift[0]["diagnostic"] is True
+    test_dtype = str(pd.read_csv(io.BytesIO(test_csv))["x"].dtype)
+    assert "float64" in drift[0]["detail"] and test_dtype in drift[0]["detail"]
+    assert payload["trust_score"] == 100
+
+
 def test_audit_payload_keeps_legacy_fields_and_adds_optional_ones():
     body = c.post(
         "/audit", files={"file": ("d.csv", _csv(), "text/csv")}, data={"target": "y"}

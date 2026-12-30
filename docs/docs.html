@@ -194,6 +194,7 @@ for finding in findings:
                 <tr><td><code>feature_overlap</code></td><td>Identical feature vectors across the split; conflicting labels raise it to high.</td><td>high / medium</td></tr>
                 <tr><td><code>near_duplicate_overlap</code></td><td>Rows match after case/whitespace normalisation and rounding to four decimals.</td><td>medium</td></tr>
                 <tr><td><code>temporal_leakage</code></td><td>Training timestamps extend beyond the start of the test period.</td><td>high</td></tr>
+                <tr><td><code>dtype_drift</code></td><td>A shared column has a different dtype in train and test; excluded from the score.</td><td>low</td></tr>
                 <tr><td><code>group_overlap</code></td><td>The same entity appears in both splits when a <code>--group</code> column is supplied.</td><td>high / medium</td></tr>
                 <tr><td><code>group_leakage_risk</code></td><td>More than half of rows share a group value with another row, so a random split can place one entity on both sides.</td><td>medium</td></tr>
                 <tr><td><code>group_missing</code></td><td>The <code>--group</code> column is absent, so entity overlap cannot be checked.</td><td>low</td></tr>

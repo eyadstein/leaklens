@@ -13,6 +13,7 @@ import pytest
 
 from leaklens.leakage import (
     categorical_target_finding,
+    dtype_drift_finding,
     feature_overlap_finding,
     group_overlap_finding,
     group_risk_finding,
@@ -70,6 +71,27 @@ def test_temporal_overlap_finding():
     assert shape["severity"] == "high"
     assert shape["kind"] == "temporal_leakage"
     assert shape["detail"] == ("train extends to 2024-06-01 but test starts 2024-01-01")
+
+
+def test_dtype_drift_finding_is_an_unscored_diagnostic():
+    finding = dtype_drift_finding("x", "int64", "object")
+    assert _shape(finding) == {
+        "severity": "low",
+        "kind": "dtype_drift",
+        "column": "x",
+        "detail": "dtype int64 in train but object in test",
+        "evidence": [
+            {
+                "source": "split",
+                "kind": "statistic",
+                "description": "a shared column has a different dtype in train and test",
+                "location": "x",
+                "observed": "train=int64, test=object",
+                "expected": "the same dtype in both splits",
+            }
+        ],
+    }
+    assert finding.diagnostic is True
 
 
 def test_group_risk_finding():

@@ -8,7 +8,13 @@ from fastapi import HTTPException
 from leaklens.audit import audit
 from leaklens.fixes import advice
 from leaklens.intelligence import analyze_dataset_impact
-from leaklens.leakage import scan, score, split_overlap, temporal_overlap
+from leaklens.leakage import (
+    dtype_drift,
+    scan,
+    score,
+    split_overlap,
+    temporal_overlap,
+)
 from leaklens.report import render
 from leaklens.scanner import scan_file, scan_source
 
@@ -102,6 +108,7 @@ with t1:
                 st.error(f"Invalid test dataset: {exc}")
                 st.stop()
             fs += split_overlap(df, te)
+            fs += dtype_drift(df, te)
             tc = st.selectbox("Time column (optional)", ["", *list(df.columns)])
             if tc and tc in te.columns:
                 fs += temporal_overlap(df, te, tc)

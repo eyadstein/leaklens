@@ -48,6 +48,7 @@ _DIAGNOSTIC_KINDS = frozenset(
         "monitoring_skew_report",
         "dbt_unresolved_reference",
         "dbt_dependency_cycle",
+        "dtype_drift",
     }
 )
 
@@ -184,6 +185,18 @@ DETECTORS: tuple[Detector, ...] = (
         "high",
         "temporal_leakage",
         "future rows before earlier rows",
+    ),
+    _entry(
+        "dtype_drift",
+        "split",
+        "low",
+        "dtype_drift",
+        no_bench_reason=(
+            "A train/test schema diagnostic rather than a leakage class; covered "
+            "by detection, CLI, API and streaming parity tests."
+        ),
+        scored=False,
+        introduced="unreleased",
     ),
     _entry(
         "missingness_split_shift",

@@ -20,6 +20,7 @@ import pytest
 import leaklens.scale.audit as scale_audit
 from leaklens.audit import audit
 from leaklens.leakage import (
+    dtype_drift,
     feature_overlap,
     group_overlap,
     group_risk,
@@ -135,6 +136,7 @@ def _expected(train, test=None, *, time_col=None, group_col=None, target="target
         findings += shared
         if not shared:
             findings += near_duplicate_overlap(train, test, target)
+        findings += dtype_drift(train, test)
         if time_col:
             findings += temporal_overlap(train, test, time_col)
     if group_col:
@@ -369,6 +371,37 @@ def test_all_null_target_matches(tmp_path):
     _assert_parity(result, frame)
     assert result.audit["target_distribution"] == {}
     assert math.isnan(result.audit["minority_rate"])
+
+
+def test_dtype_drift_matches_in_memory(tmp_path):
+    train = _base(120, seed=21)
+    test = _base(40, seed=22)
+    test["x"] = [f"v{index}" for index in range(len(test))]
+    train_path = _write(train, tmp_path / "train.csv")
+    test_path = _write(test, tmp_path / "test.csv")
+    result = audit_large(
+        train_path, "target", _budget(), test_path=test_path, time_col=None
+    )
+    _assert_parity(result, train, test)
+    drift = [finding for finding in result.findings if finding.kind == "dtype_drift"]
+    assert len(drift) == 1
+    assert drift[0].column == "x" and drift[0].diagnostic is True
+    assert str(train["x"].dtype) in drift[0].detail
+    assert str(test["x"].dtype) in drift[0].detail
+
+
+def test_extension_dtype_parity_matches_in_memory(tmp_path):
+    pytest.importorskip("pyarrow")
+    train = _base(120, seed=31)
+    test = _base(40, seed=32)
+    train["x"] = train["x"].round().astype("int64").astype("Int64")
+    train_path = tmp_path / "train.parquet"
+    test_path = tmp_path / "test.parquet"
+    train.to_parquet(train_path, index=False)
+    test.to_parquet(test_path, index=False)
+    result = audit_large(train_path, "target", _budget(), test_path=test_path)
+    _assert_parity(result, train, test)
+    assert not [f for f in result.findings if f.kind == "dtype_drift"]
 
 
 def test_conflicting_labels_across_the_split_match(tmp_path):

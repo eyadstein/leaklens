@@ -225,8 +225,14 @@ def _merge_dtype(seen: list[str]) -> str:
         return "bool"
     if all(name.startswith("datetime64") for name in names):
         return "datetime64[ns]"
+    if names == {"string"}:
+        return "string"
     if names <= {"str", "string", "object"}:
         return "str" if "str" in names else "object"
+    if len(names) == 1:
+        # Parquet and JSON Lines can yield extension dtypes (Int64, category,
+        # boolean); keep them so dtype comparisons match the in-memory parse.
+        return next(iter(names))
     return "object"
 
 

@@ -59,6 +59,7 @@ from ..leakage import (
     ID_NAME,
     Finding,
     categorical_target_finding,
+    dtype_drift_types,
     feature_overlap_finding,
     group_overlap_finding,
     group_risk,
@@ -1013,6 +1014,14 @@ def audit_large(
         findings.extend(finding for _index, finding in categorical)
         workspace.check()
         if test_schema is not None and test_result is not None:
+            findings.extend(
+                dtype_drift_types(
+                    train_schema.columns,
+                    train_schema.dtypes,
+                    test_schema.columns,
+                    test_schema.dtypes,
+                )
+            )
             shared_sorted, _ = sorted_unique(
                 sink["shared"], workspace.path, budget, "shared", token
             )

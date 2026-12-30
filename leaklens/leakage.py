@@ -236,6 +236,67 @@ def temporal_overlap_finding(time_col, train_max, test_min):
     )
 
 
+def dtype_drift_finding(column, train_dtype, test_dtype):
+    """One shared column whose dtype differs between the two frames."""
+    return Finding(
+        "low",
+        "dtype_drift",
+        column,
+        f"dtype {train_dtype} in train but {test_dtype} in test",
+        evidence=(
+            Evidence(
+                source="split",
+                kind="statistic",
+                description="a shared column has a different dtype in train and test",
+                location=column,
+                observed=f"train={train_dtype}, test={test_dtype}",
+                expected="the same dtype in both splits",
+            ),
+        ),
+        diagnostic=True,
+    )
+
+
+def _dtype_family(dtype) -> str:
+    """Collapse numeric dtypes into one family; keep other dtypes as written."""
+    try:
+        if pd.api.types.is_bool_dtype(dtype):
+            return "bool"
+        if pd.api.types.is_numeric_dtype(dtype):
+            return "numeric"
+    except (TypeError, ValueError):
+        pass
+    return str(dtype)
+
+
+def dtype_drift_types(columns, train_dtypes, test_columns, test_dtypes):
+    """Dtype-drift findings from column-name and dtype-string sequences."""
+    test = {str(name): str(dtype) for name, dtype in zip(test_columns, test_dtypes)}
+    out = []
+    for name, dtype in zip(columns, train_dtypes):
+        key = str(name)
+        if key not in test:
+            continue
+        train_text = str(dtype)
+        test_text = test[key]
+        if _dtype_family(train_text) != _dtype_family(test_text):
+            out.append(dtype_drift_finding(key, train_text, test_text))
+    return out
+
+
+def dtype_drift(train, test):
+    """Report shared columns whose dtype differs between train and test.
+
+    Findings are diagnostics: they never change the trust score or exit gate.
+    Identical dtypes produce no finding. All numeric dtypes are one accepted
+    family, so int64 vs int32 and numeric widening (for example int64 vs
+    float64) are out of scope and produce no finding. A numeric column that
+    arrives as object, or any other non-equivalent dtype pair, is reported with
+    both dtype strings; values are never coerced.
+    """
+    return dtype_drift_types(train.columns, train.dtypes, test.columns, test.dtypes)
+
+
 def group_risk_finding(group_col, share):
     return Finding(
         "medium",

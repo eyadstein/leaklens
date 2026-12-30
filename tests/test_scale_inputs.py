@@ -41,6 +41,29 @@ def test_chunked_dtypes_match_the_whole_file_parse(tmp_path):
     )
 
 
+def test_extension_dtypes_survive_chunked_parquet_reading(tmp_path):
+    pytest.importorskip("pyarrow")
+    path = tmp_path / "data.parquet"
+    frame = pd.DataFrame(
+        {
+            "a": pd.Series([1, 2, 3, 4], dtype="Int64"),
+            "c": pd.Series(["u", "v", "u", "v"], dtype="category"),
+            "s": pd.Series(["u", "v", "u", "v"], dtype="string"),
+            "y": [0, 1, 0, 1],
+        }
+    )
+    frame.to_parquet(path, index=False)
+    budget = _budget(chunk_rows=2)
+    schema = probe(path, budget)
+    whole = read_dataset(path)
+    assert list(schema.dtypes) == [str(dtype) for dtype in whole.dtypes]
+    chunks = list(iter_chunks(path, schema, budget))
+    assert [[str(dtype) for dtype in chunk.dtypes] for chunk in chunks] == [
+        list(schema.dtypes),
+        list(schema.dtypes),
+    ]
+
+
 def test_rows_are_split_at_chunk_boundaries_and_none_lost(tmp_path):
     lines = ["id,value"] + [f"{i},{i * 2}" for i in range(10)]
     path = _write_csv(tmp_path, "\n".join(lines) + "\n")

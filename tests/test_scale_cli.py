@@ -60,6 +60,50 @@ def test_stream_always_matches_the_in_memory_audit(tmp_path, capsys):
     assert "engine" not in memory
 
 
+def test_streaming_and_in_memory_agree_on_dtype_drift(tmp_path, capsys):
+    n = 60
+    train = pd.DataFrame(
+        {"x": [1000 + index for index in range(n)], "target": [0, 1] * (n // 2)}
+    )
+    test = pd.DataFrame(
+        {"x": [f"v{index}" for index in range(n)], "target": [0, 1] * (n // 2)}
+    )
+    train_path = _write(train, tmp_path, "train.csv")
+    test_path = _write(test, tmp_path, "test.csv")
+    memory_code, memory, _ = _run(
+        capsys,
+        [
+            str(train_path),
+            "--test",
+            str(test_path),
+            "--target",
+            "target",
+            "--stream",
+            "never",
+            "--json",
+        ],
+    )
+    scale_code, scale, _ = _run(
+        capsys,
+        [
+            str(train_path),
+            "--test",
+            str(test_path),
+            "--target",
+            "target",
+            "--stream",
+            "always",
+            "--json",
+        ],
+    )
+    assert memory_code == scale_code == 0
+    assert memory["trust_score"] == scale["trust_score"] == 100
+    assert _shape(memory) == _shape(scale)
+    drift = [item for item in scale["findings"] if item["kind"] == "dtype_drift"]
+    assert len(drift) == 1 and drift[0]["column"] == "x"
+    assert drift[0]["diagnostic"] is True
+
+
 def test_auto_stays_in_memory_below_the_threshold(tmp_path, capsys):
     path = _write(_frame(200), tmp_path)
     code, payload, _ = _run(capsys, [str(path), "--target", "target", "--json"])

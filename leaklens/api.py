@@ -35,7 +35,7 @@ from .intelligence import (
     compare_graph_snapshots,
     snapshot_context,
 )
-from .leakage import scan
+from .leakage import dtype_drift, scan
 from .missingness import audit_missingness
 from .policy import apply_policy, parse_baseline, parse_suppressions
 from .readers import DatasetLimitError, duplicate_header_positions, read_dataset
@@ -433,6 +433,8 @@ async def audit_csv(
             column=target,
         )
     fs = scan(df, target, threshold)
+    if test_df is not None:
+        fs += dtype_drift(df, test_df)
     missing = audit_missingness(df, target, test=test_df)
     fs += missing.findings
     drift_report = None

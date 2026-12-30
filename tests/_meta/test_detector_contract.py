@@ -151,6 +151,7 @@ def test_diagnostic_kinds_are_not_scored():
         "monitoring_skew_report",
         "dbt_unresolved_reference",
         "dbt_dependency_cycle",
+        "dtype_drift",
     }
 
 
